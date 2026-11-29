@@ -13,10 +13,18 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
 	"github.com/golang/glog"
 )
+
+// gitRetryMaxAttempts bounds how many times a transient clone/fetch failure is
+// attempted before giving up.
+const gitRetryMaxAttempts = 3
+
+// gitRetryBaseDelay is the wait before the first retry; it doubles per attempt.
+const gitRetryBaseDelay = 2 * time.Second
 
 // RepoManager manages bare clone caching and per-task worktrees.
 //
@@ -117,7 +125,9 @@ func (r *repoManager) EnsureBareClone(ctx context.Context, cloneURL string) (str
 	}
 
 	// Valid bare repo: fetch updates.
-	if err := r.runGitCmd(ctx, barePath, "fetch", "--prune", "origin"); err != nil {
+	if err := r.withRetry(ctx, "fetch", func() error {
+		return r.runGitCmd(ctx, barePath, "fetch", "--prune", "origin")
+	}); err != nil {
 		return "", errors.Wrap(ctx, err, "git fetch failed")
 	}
 
@@ -129,13 +139,18 @@ func (r *repoManager) cloneBare(ctx context.Context, cloneURL, barePath string) 
 		return "", errors.Wrapf(ctx, err, "create parent dir for %s", barePath)
 	}
 
-	// #nosec G204 -- cloneURL is validated by ParseCloneURL; barePath is constructed from validated components
-	cmd := exec.CommandContext(ctx, "git", "clone", "--bare", cloneURL, barePath)
-	cmd.Env = r.cmdEnv()
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", errors.Errorf(ctx, "git clone --bare: %s", strings.TrimSpace(stderr.String()))
+	if err := r.withRetry(ctx, "clone --bare", func() error {
+		// Start each attempt from a clean target: git refuses to clone into a
+		// non-empty directory, so a partial first attempt would poison the retry.
+		if removeErr := os.RemoveAll(barePath); removeErr != nil {
+			return errors.Wrapf(ctx, removeErr, "remove partial clone %s", barePath)
+		}
+		// #nosec G204 -- cloneURL is validated by ParseCloneURL; barePath is constructed from validated components
+		cmd := exec.CommandContext(ctx, "git", "clone", "--bare", cloneURL, barePath)
+		var stderr bytes.Buffer
+		return r.runCmd(ctx, cmd, &stderr, "clone --bare")
+	}); err != nil {
+		return "", errors.Wrap(ctx, err, "clone bare repo failed")
 	}
 
 	return barePath, nil
@@ -166,11 +181,9 @@ func (r *repoManager) EnsureWorktree(
 
 	// #nosec G204 -- barePath constructed from validated URL; worktreePath joined from UUID-validated taskID; ref validated by isValidBranchName
 	cmd := exec.CommandContext(ctx, "git", "-C", barePath, "worktree", "add", worktreePath, ref)
-	cmd.Env = r.cmdEnv()
 	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", errors.Errorf(ctx, "git worktree add: %s", strings.TrimSpace(stderr.String()))
+	if err := r.runCmd(ctx, cmd, &stderr, "worktree add"); err != nil {
+		return "", errors.Wrap(ctx, err, "create worktree failed")
 	}
 
 	return worktreePath, nil
@@ -209,11 +222,82 @@ func (r *repoManager) PruneAllWorktrees(ctx context.Context) error {
 func (r *repoManager) runGitCmd(ctx context.Context, repoPath string, args ...string) error {
 	// #nosec G204 -- repoPath is from validated bare clone path; args are hardcoded git subcommands
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repoPath}, args...)...)
-	cmd.Env = r.cmdEnv()
 	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	return r.runCmd(ctx, cmd, &stderr, args[0])
+}
+
+// runCmd runs cmd with the allowlisted git env, capturing stderr, and wraps a
+// failure with the underlying exec error — or the context cause when the
+// context is done — so errors.Is(err, context.Canceled/DeadlineExceeded)
+// works through the returned chain. label names the git subcommand.
+func (r *repoManager) runCmd(
+	ctx context.Context,
+	cmd *exec.Cmd,
+	stderr *bytes.Buffer,
+	label string,
+) error {
+	cmd.Env = r.cmdEnv()
+	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
-		return errors.Errorf(ctx, "git %s: %s", args[0], strings.TrimSpace(stderr.String()))
+		cause := err
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			cause = ctxErr
+		}
+		return errors.Wrapf(ctx, cause, "git %s: %s", label, strings.TrimSpace(stderr.String()))
 	}
 	return nil
+}
+
+// runGitWithRetry runs attempt up to maxAttempts times. It retries only when
+// the attempt error is transient (IsTransientGitError) AND the context is
+// still live; between attempts it waits baseDelay * 2^(attempt-1), selecting
+// on ctx.Done() so a cancellation aborts the wait immediately. It returns the
+// last error (nil on success).
+func runGitWithRetry(
+	ctx context.Context,
+	label string,
+	maxAttempts int,
+	baseDelay time.Duration,
+	attempt func() error,
+) error {
+	var lastErr error
+	for attemptIndex := 1; attemptIndex <= maxAttempts; attemptIndex++ {
+		lastErr = attempt()
+		if lastErr == nil {
+			return nil
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if !IsTransientGitError(lastErr) {
+			return lastErr
+		}
+		if attemptIndex == maxAttempts {
+			return lastErr
+		}
+		delay := baseDelay << (attemptIndex - 1)
+		glog.V(2).Infof(
+			"git %s attempt %d/%d failed, retrying in %s: %v",
+			label,
+			attemptIndex,
+			maxAttempts,
+			delay,
+			lastErr,
+		)
+		select {
+		case <-ctx.Done():
+			return lastErr
+		case <-time.After(delay):
+		}
+	}
+	return lastErr
+}
+
+// withRetry runs attempt through runGitWithRetry with the package retry budget.
+func (r *repoManager) withRetry(
+	ctx context.Context,
+	label string,
+	attempt func() error,
+) error {
+	return runGitWithRetry(ctx, label, gitRetryMaxAttempts, gitRetryBaseDelay, attempt)
 }

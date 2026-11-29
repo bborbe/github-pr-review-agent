@@ -1,7 +1,8 @@
 ---
-status: approved
-approved: 2026-11-29T10:08:17.566297912Z
-kind: bug
+status: prompted
+approved: "2026-11-29T10:08:17.566297912Z"
+generating: "2026-11-29T10:10:22Z"
+prompted: "2026-11-29T10:21:56Z"
 ---
 
 ## Summary

@@ -6,12 +6,15 @@ package git_test
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/bborbe/errors"
 	"github.com/bborbe/github-pr-review-agent/pkg/git"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -92,6 +95,17 @@ var _ = Describe("RepoManager", func() {
 			It("returns a descriptive error", func() {
 				_, err := manager.EnsureBareClone(ctx, "not-a-valid-url")
 				Expect(err).NotTo(BeNil())
+			})
+		})
+
+		Context("context already cancelled", func() {
+			It("threads the context cause through cloneBare", func() {
+				cancelledCtx, cancel := context.WithCancel(context.Background())
+				cancel()
+
+				_, err := manager.EnsureBareClone(cancelledCtx, origin.URL)
+				Expect(err).To(HaveOccurred())
+				Expect(errors.Is(err, context.Canceled)).To(BeTrue())
 			})
 		})
 	})
@@ -387,6 +401,86 @@ var _ = Describe("RepoManager", func() {
 			Expect(env).To(ContainElement("GH_TOKEN=" + token))
 			Expect(env).To(ContainElement("HTTPS_PROXY=http://proxy.internal:3128"))
 		})
+	})
+})
+
+var _ = Describe("runGitWithRetry", func() {
+	var ctx context.Context
+
+	BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	It("retries transient failures and succeeds on the third attempt", func() {
+		attempts := 0
+		err := git.RunGitWithRetryForTest(ctx, "clone --bare", 3, 0, func() error {
+			attempts++
+			if attempts < 3 {
+				return stderrors.New("Connection reset by peer")
+			}
+			return nil
+		})
+		Expect(err).To(Succeed())
+		Expect(attempts).To(Equal(3))
+	})
+
+	It("does not retry a non-transient failure", func() {
+		attempts := 0
+		err := git.RunGitWithRetryForTest(ctx, "clone --bare", 3, 0, func() error {
+			attempts++
+			return stderrors.New("fatal: not a git repository")
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError(ContainSubstring("not a git repository")))
+		Expect(attempts).To(Equal(1))
+	})
+
+	It("does not retry when the context is already done", func() {
+		cancelledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		attempts := 0
+		err := git.RunGitWithRetryForTest(cancelledCtx, "clone --bare", 3, 0, func() error {
+			attempts++
+			return context.Canceled
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(attempts).To(Equal(1))
+	})
+
+	It("aborts the wait when the context is cancelled", func() {
+		waitCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		attempted := make(chan struct{}, 1)
+		done := make(chan struct{})
+		attempts := 0
+		var runErr error
+		go func() {
+			defer GinkgoRecover()
+			defer close(done)
+			runErr = git.RunGitWithRetryForTest(
+				waitCtx,
+				"clone --bare",
+				3,
+				time.Hour,
+				func() error {
+					attempts++
+					select {
+					case attempted <- struct{}{}:
+					default:
+					}
+					return stderrors.New("Connection timed out")
+				},
+			)
+		}()
+
+		Eventually(attempted).Should(Receive())
+		cancel()
+		Eventually(done, 5*time.Second).Should(BeClosed())
+
+		Expect(runErr).To(HaveOccurred())
+		Expect(attempts).To(Equal(1))
 	})
 })
 
