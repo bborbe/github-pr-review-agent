@@ -1,8 +1,13 @@
 ---
-status: approved
+status: completed
 spec: [bug-nuke-prod-cy]
+summary: Classified transient/cancellation clone failures as retryable in ensureWorktree, updated tests and CHANGELOG
+execution_id: 639d8df5-f122-57e4-a8ca-593e31ccc755-exec-042-bug-nuke-prod-cy-classify-transient-retryable
+dark-factory-version: dev
 created: "2026-11-29T10:25:00Z"
 queued: "2026-11-29T10:29:18Z"
+started: "2026-11-29T10:36:27Z"
+completed: "2026-11-29T10:40:26Z"
 ---
 
 # Classify transient clone failures as retryable in the execution step

@@ -166,7 +166,10 @@ prior review body
 			})
 		})
 
-		Context("when EnsureWorktree returns an error", func() {
+		Context("when EnsureWorktree fails with an unclassified error", func() {
+			// A synthetic string that is neither a transient fragment nor a context
+			// error: it must stay the permanent-failure path, proving the new
+			// transient branch does not over-classify.
 			It("propagates the error (fail loud)", func() {
 				repoManager.EnsureWorktreeReturns("", fmt.Errorf("clone failed: network error"))
 
@@ -277,7 +280,10 @@ prior review body
 			})
 		})
 
-		Context("when EnsureWorktree fails with a non-auth error", func() {
+		Context("when EnsureWorktree fails with a transient network error", func() {
+			// "Could not resolve host" is one of the classifier's transient
+			// fragments: the run must return a retryable AgentStatusFailed result
+			// the controller re-drives, not an opaque propagated step error.
 			BeforeEach(func() {
 				repoManager.EnsureWorktreeReturns(
 					"",
@@ -287,7 +293,82 @@ prior review body
 				)
 			})
 
-			It("propagates the error (not NeedsInput)", func() {
+			It("returns a retryable AgentStatusFailed without propagating an error", func() {
+				md, err := agentlib.ParseMarkdown(
+					ctx,
+					"---\nclone_url: https://github.com/bborbe/trading.git\nref: main\nbase_ref: master\ntask_identifier: bd4d883b-0000-0000-0000-000000000001\n---\n# Task\n",
+				)
+				Expect(err).NotTo(HaveOccurred())
+				result, runErr := step.Run(ctx, md)
+				Expect(runErr).NotTo(HaveOccurred())
+				Expect(result).NotTo(BeNil())
+				Expect(result.Status).To(Equal(agentlib.AgentStatusFailed))
+			})
+		})
+
+		Context("when EnsureWorktree fails with a context cancellation", func() {
+			// A pod SIGTERM / OOM / deadline cancels the clone context. That is a
+			// transient infrastructure failure: the controller must re-drive the
+			// task rather than record an unexplained hard failure (NUKE-PROD-CY).
+			BeforeEach(func() {
+				repoManager.EnsureWorktreeReturns(
+					"",
+					fmt.Errorf("ensure bare clone failed: %w", context.Canceled),
+				)
+			})
+
+			It("returns a retryable AgentStatusFailed naming the repo", func() {
+				md, err := agentlib.ParseMarkdown(
+					ctx,
+					"---\nclone_url: https://github.com/bborbe/trading.git\nref: main\nbase_ref: master\ntask_identifier: bd4d883b-0000-0000-0000-000000000001\n---\n# Task\n",
+				)
+				Expect(err).NotTo(HaveOccurred())
+				result, runErr := step.Run(ctx, md)
+				Expect(runErr).NotTo(HaveOccurred())
+				Expect(result).NotTo(BeNil())
+				Expect(result.Status).To(Equal(agentlib.AgentStatusFailed))
+				Expect(result.Message).To(ContainSubstring("retryable"))
+				Expect(result.Message).To(ContainSubstring("github.com/bborbe/trading"))
+			})
+		})
+
+		Context("when a transient clone failure carries a token (token non-leakage)", func() {
+			// The retryable diagnostic uses a fixed template and must not echo
+			// err.Error(), which can carry a URL or credential fragment.
+			It("does NOT leak the underlying git error", func() {
+				const fakeToken = "FAKE_TOKEN_DO_NOT_LEAK_xyz123" //nolint:gosec // G101: test-only sentinel value, not a real credential
+				repoManager.EnsureWorktreeReturns(
+					"",
+					fmt.Errorf(
+						"git clone --bare: Could not resolve host: %s.example",
+						fakeToken,
+					),
+				)
+				md, err := agentlib.ParseMarkdown(
+					ctx,
+					"---\nclone_url: https://github.com/bborbe/trading.git\nref: main\nbase_ref: master\ntask_identifier: bd4d883b-0000-0000-0000-000000000001\n---\n# Task\n",
+				)
+				Expect(err).NotTo(HaveOccurred())
+				result, runErr := step.Run(ctx, md)
+				Expect(runErr).NotTo(HaveOccurred())
+				Expect(result).NotTo(BeNil())
+				Expect(result.Status).To(Equal(agentlib.AgentStatusFailed))
+				Expect(result.Message).NotTo(ContainSubstring(fakeToken))
+			})
+		})
+
+		Context("when EnsureWorktree fails with a permanent non-auth error", func() {
+			// "fatal: not a git repository" is neither transient nor auth: it must
+			// still propagate as a step error, proving the new branch does not
+			// over-classify genuine permanent failures.
+			BeforeEach(func() {
+				repoManager.EnsureWorktreeReturns(
+					"",
+					fmt.Errorf("git clone --bare: fatal: not a git repository"),
+				)
+			})
+
+			It("propagates the error (fail loud)", func() {
 				md, err := agentlib.ParseMarkdown(
 					ctx,
 					"---\nclone_url: https://github.com/bborbe/trading.git\nref: main\nbase_ref: master\ntask_identifier: bd4d883b-0000-0000-0000-000000000001\n---\n# Task\n",

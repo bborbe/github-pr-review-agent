@@ -180,12 +180,22 @@ func (s *checkoutExecutionStep) preFlightPRState(
 	return prStateCheck(ctx, md, s.prState)
 }
 
-// ensureWorktree clones the target ref via the repo manager. Returns a
-// (worktreePath, nil) on success; a NeedsInput Result when git reports an
-// auth failure (the raw git error is intentionally NOT included — it could
-// echo credential-bearing strings; operators dig into pod logs at glog v(2)
-// for the raw git stderr); and a wrapped error for all other clone
-// failures, which the caller propagates as a step error.
+// ensureWorktree clones the target ref via the repo manager and has three
+// outcomes. On success it returns (worktreePath, nil, nil). On an auth failure
+// it returns a NeedsInput Result (the raw git error is intentionally NOT
+// included — it could echo credential-bearing strings; operators dig into pod
+// logs at glog v(2) for the raw git stderr). On a transient failure — a
+// context cancellation/deadline or a network blip — it returns a retryable
+// AgentStatusFailed Result, so the controller re-drives the task after its
+// normal backoff instead of the run ending as an opaque hard failure. Every
+// other (genuine permanent) clone failure returns a wrapped error, which the
+// caller propagates as a step error. The retryable diagnostic likewise never
+// echoes the raw git error — it can carry a URL or credential fragment — and
+// the raw error goes only to the glog v(2) line.
+//
+// Order matters: the auth-failure check runs first (auth is never transient —
+// the classifier already excludes it, but the auth message is more specific
+// and must win), then the transient check, then the permanent fallthrough.
 func (s *checkoutExecutionStep) ensureWorktree(
 	ctx context.Context,
 	repoKey, cloneURL, ref, taskID string,
@@ -204,6 +214,16 @@ func (s *checkoutExecutionStep) ensureWorktree(
 				repoKey,
 			),
 		}, nil
+	}
+	if git.IsTransientGitError(err) {
+		glog.V(2).Infof(
+			"clone transient failure repo=%s ref=%s task_id=%s err=%v",
+			repoKey, ref, taskID, err,
+		)
+		return "", failed(fmt.Sprintf(
+			"execution step: clone failed for %s: transient git failure (retryable) — controller will retry",
+			repoKey,
+		)), nil
 	}
 	return "", nil, errors.Wrapf(
 		ctx,
