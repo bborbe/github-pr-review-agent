@@ -46,4 +46,11 @@ ENV ZONEINFO=/zoneinfo.zip
 COPY --from=build /usr/local/go/lib/time/zoneinfo.zip /
 ENV BUILD_GIT_COMMIT=${BUILD_GIT_COMMIT}
 ENV BUILD_DATE=${BUILD_DATE}
-ENTRYPOINT ["/main", "-v=2"]
+# The sandbox admits egress only through its proxy, and the `claude` CLI spawns
+# `git` for `plugin marketplace update` without HTTPS_PROXY — so the per-run
+# refresh of the `coding` plugin was refused in ~1 ms and every review ran
+# against the plugin baked in at build time. The entrypoint writes the proxy
+# into git's config, which every git child honours regardless of its env.
+COPY hack/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+ENTRYPOINT ["/entrypoint.sh", "-v=2"]

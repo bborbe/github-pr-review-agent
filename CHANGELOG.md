@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- fix: **the per-run refresh of the `coding` plugin now traverses the sandbox egress proxy, so reviews stop running against the plugin baked into the image.** The `claude` CLI spawns `git` for `plugin marketplace update` with an environment that does not carry `HTTPS_PROXY`, and the sandbox NetworkPolicy admits egress only through the proxy — so the clone to `github.com:443` was rejected in ~1 ms while the same pod's `api.github.com` calls succeeded. Every job logged `claude plugin marketplace update coding failed after 353.474296ms` / `Failed to connect to github.com:443 after 1 ms` and then reviewed against the image's build-time plugin (v0.65.7), silently. The image now writes the proxy into git's config at startup (`hack/entrypoint.sh`), which every git child honours regardless of its environment. Measured 2026-11-30 on sun, job `pr-reviewer-agent-2103471e-20261130184211`; the proxy's own log shows it permits `github.com`, which is why the allowlist was not the fix.
+
 ## v0.23.3
 
 - fix: **a review of a repo with no `go.mod` now states a security verdict instead of only a skip note.** The not-applicable path injected the `dependency scan: not applicable (no go.mod)` sentence and nothing else, so the mandated `0 security findings — rule set <version>` line was never written for a non-Go repo — and `bborbe/nuke`, where most bborbe PRs land, has no `go.mod`. Measured 2026-11-25 on `bborbe/nuke#1639`, reviewed by the prod agent on v0.23.2: the whole security content of the review was the skip sentence, while `bborbe/attention-controller#346` (a Go repo) carried the verdict line from the same image. The not-applicable body now also requires the verdict line with the rule-set version, keeping the skip visible and explicitly non-blocking.
