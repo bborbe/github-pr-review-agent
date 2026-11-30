@@ -9,19 +9,25 @@
 # review ran against the plugin baked into the image at build time — silently.
 #
 # A git *config* proxy is env-independent: it applies to every git child
-# regardless of what the parent process passes down. It is written to the
-# system config (/etc/gitconfig) rather than the global one because --global
-# resolves $HOME from the child's own environment — the very thing that is not
-# measured here — while --system is read for every process unless
-# GIT_CONFIG_NOSYSTEM is set. The image sets no USER (root, writable /etc);
-# --global is the fallback for a read-only /etc. It is scoped to github.com so
-# a git remote on any other host keeps whatever routing it has today. Either
-# failure exits non-zero — a silent no-op here is the bug this file removes.
+# regardless of what the parent process passes down. Both scopes are written,
+# because each can be inert on its own: --system is ignored when
+# GIT_CONFIG_NOSYSTEM is set, and --global lands in whatever $HOME the child
+# resolves — which is the unmeasured part of the spawn environment. Writing
+# both costs nothing and needs no measurement of either. The value is scoped to
+# github.com so a git remote on any other host keeps whatever routing it has
+# today. If neither write takes effect the container exits rather than starting
+# with the proxy silently unset — that silence is the bug this file removes.
 set -eu
 
+GIT_PROXY_KEY="http.https://github.com/.proxy"
+
 if [ -n "${HTTPS_PROXY:-}" ]; then
-    git config --system http.https://github.com/.proxy "$HTTPS_PROXY" 2>/dev/null \
-        || git config --global http.https://github.com/.proxy "$HTTPS_PROXY"
+    git config --system "$GIT_PROXY_KEY" "$HTTPS_PROXY" 2>/dev/null || true
+    git config --global "$GIT_PROXY_KEY" "$HTTPS_PROXY" 2>/dev/null || true
+    if [ -z "$(git config --get "$GIT_PROXY_KEY" 2>/dev/null || true)" ]; then
+        echo "entrypoint: could not persist the git proxy config" >&2
+        exit 1
+    fi
 fi
 
 exec /main "$@"
