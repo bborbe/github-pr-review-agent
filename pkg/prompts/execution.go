@@ -163,7 +163,14 @@ const securitySteerTemplate = "## Dependency scan (security Step 7) — already 
 	"This review runs headless under a fixed tool allowlist and the runtime image " +
 	"carries no Go toolchain, so `govulncheck`, `osv-scanner` and `trivy` are " +
 	"unavailable and must NOT be invoked. The agent ran the dependency scan itself " +
-	"and its outcome is below. Do not re-run it.\n\n%s\n\n"
+	"and its outcome is below. Do not re-run it.\n\n" +
+	"**MANDATORY report line — do not omit it.** Your consolidated report MUST carry a line " +
+	"beginning `Security tier: ` that states the outcome, in the same register as the " +
+	"plugin's own mandatory `Judgment tier:` and `Intent:` lines. Write exactly one of:\n" +
+	"- `Security tier: ran — 0 findings, rule set <version>` when the scan is clean,\n" +
+	"- `Security tier: ran — <N> findings` when it is not,\n" +
+	"- `Security tier: ran — not applicable (no go.mod)` for a non-Go worktree.\n" +
+	"A report that omits this line is incomplete and must not be read as a clean pass.\n\n%s\n\n"
 
 // securityCleanBody is the scanned-with-no-findings outcome. %s = rule-set version.
 const securityCleanBody = "The scan ran over the reviewed module's Go dependencies and found **no " +

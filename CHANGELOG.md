@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- fix: **the security section now mandates a report line, so a real review cannot omit it.** The section was reaching every prompt — the option is wired (`steps_checkout_execution.go:118-120`, `factory.go:335`) and the steer is rendered — yet a completed prod review on `bborbe/claude#313` (`run 1c72cf2e`, `Status: done`, approve verdict) contained **zero** occurrences of `security`, `Dependency scan` or `rule set`, while the dev fixtures reported it. The difference is adherence, not plumbing: the section described the outcome in prose and trusted the model to summarise it. It now states a **mandatory** line in the same register as the plugin's own `Judgment tier:` and `Intent:` headers — `Security tier: ran — 0 findings, rule set <version>`, `… — <N> findings`, or `… — not applicable (no go.mod)` — and says a report omitting it is incomplete.
+
 ## v0.23.4
 
 - fix: **the per-run refresh of the `coding` plugin now traverses the sandbox egress proxy, so reviews stop running against the plugin baked into the image.** The `claude` CLI spawns `git` for `plugin marketplace update` with an environment that does not carry `HTTPS_PROXY`, and the sandbox NetworkPolicy admits egress only through the proxy — so the clone to `github.com:443` was rejected in ~1 ms while the same pod's `api.github.com` calls succeeded. Every job logged `claude plugin marketplace update coding failed after 353.474296ms` / `Failed to connect to github.com:443 after 1 ms` and then reviewed against the image's build-time plugin (v0.65.7), silently. The image now writes the proxy into git's config at startup (`hack/entrypoint.sh`), which every git child honours regardless of its environment. Measured 2026-11-30 on sun, job `pr-reviewer-agent-2103471e-20261130184211`; the proxy's own log shows it permits `github.com`, which is why the allowlist was not the fix.

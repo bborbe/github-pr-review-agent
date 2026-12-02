@@ -126,6 +126,18 @@ var _ = Describe("BuildExecutionInstructions security section", func() {
 		Expect(workflow).To(ContainSubstring("kind: toolchain"))
 	})
 
+	It("requires the mandatory Security tier report line", func() {
+		workflow := build(prompts.SecurityInput{
+			Status:         security.StatusScanned,
+			FindingsJSON:   "[]",
+			RuleSetVersion: "0.65.7",
+		})
+
+		Expect(workflow).To(ContainSubstring("MANDATORY report line"))
+		Expect(workflow).To(ContainSubstring("Security tier: ran — 0 findings, rule set <version>"))
+		Expect(workflow).To(ContainSubstring("must not be read as a clean pass"))
+	})
+
 	It("requires the rule-set version on the zero-findings line", func() {
 		workflow := build(prompts.SecurityInput{
 			Status:         security.StatusScanned,
