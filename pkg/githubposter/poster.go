@@ -59,6 +59,28 @@ type reviewEntry struct {
 // reviewedCommitMarker is the line the review footer writes into every body.
 const reviewedCommitMarker = "Reviewed commit:"
 
+// withReviewedCommit appends the `Reviewed commit:` footer naming headSHA to a
+// review body. Every verdict post carries it, so reviewCoversHead can answer
+// "did this review cover the current head?" from the review's own words rather
+// than from commit_id, which GitHub rewrites to the PR's current head once that
+// head moves (see reviewCoversHead).
+//
+// An empty headSHA leaves the body untouched: there is no commit to name, and a
+// marker followed by nothing would read as a reviewed commit of "".
+func withReviewedCommit(body, headSHA string) string {
+	if headSHA == "" {
+		return body
+	}
+	footer := "\n\n" + reviewedCommitMarker + " " + headSHA
+	if keep := maxGitHubCommentBody - len(footer); len(body) > keep {
+		if keep < 0 {
+			keep = 0
+		}
+		body = body[:keep]
+	}
+	return strings.TrimRight(body, "\n") + footer
+}
+
 // reviewCoversHead reports whether r actually reviewed headSHA.
 //
 // CommitID alone cannot answer that: once a PR's head moves, GitHub reports the
@@ -218,6 +240,7 @@ func (p *prPoster) Post(ctx context.Context, req prpkg.PostRequest) prpkg.PostRe
 		}
 	}
 	event, body, warnings := mapVerdictAndSummary(req.Verdict, autoApprove, req.Summary)
+	body = withReviewedCommit(body, req.HeadSHA)
 	result = p.postAndVerify(ctx, req.PR, req.HeadSHA, event, body, warnings)
 	result.ElapsedMs = time.Since(start).Milliseconds()
 	return result

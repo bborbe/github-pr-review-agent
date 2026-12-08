@@ -1260,3 +1260,70 @@ var _ = Describe("IsNoReviewReason", func() {
 		Expect(pkg.IsNoReviewReason(pkg.ParseVerdict(approve).Reason, approve)).To(BeFalse())
 	})
 })
+
+var _ = Describe("IsCleanReview", func() {
+	// A clean review is a run that DID review and found nothing: approve, no
+	// blocking finding, and every ## Plan concern concretely dispositioned. It is
+	// the only evidence that may turn a fail-closed "no review" into a posted
+	// APPROVE, so every gap that could hide a failed or incomplete review is
+	// pinned here as a negative.
+	const cleanBody = "```json\n" +
+		`{"verdict":"approve","summary":"Clean.",` +
+		`"comments":[],` +
+		`"concerns_addressed":[` +
+		`{"concern":"a","disposition":"addressed","detail":"fixed"},` +
+		`{"concern":"b","disposition":"not-an-issue","detail":"examined"}]}` +
+		"\n```"
+
+	DescribeTable("classifies a review against the plan's concern count",
+		func(reviewText string, planConcerns int, expected bool) {
+			Expect(pkg.IsCleanReview(reviewText, planConcerns)).To(Equal(expected))
+		},
+		Entry("clean approve covering both plan concerns → true", cleanBody, 2, true),
+		Entry("clean approve with no plan concerns → true", cleanBody, 0, true),
+		Entry("clean approve with fewer entries than plan concerns → false (dropped concern)",
+			cleanBody, 3, false),
+		Entry("empty review text → false", "", 0, false),
+		Entry("tool-error marker → false", "(tool 'WebFetch' unavailable)", 0, false),
+		Entry("request-changes → false",
+			`{"verdict":"request-changes","comments":[],`+
+				`"concerns_addressed":[{"concern":"a","disposition":"addressed"}]}`, 1, false),
+		Entry("approve with a blocking comment → false",
+			`{"verdict":"approve","comments":[{"file":"a.go","line":1,`+
+				`"severity":"critical","blocking":true,"blocking_reason":"breaks build"}],`+
+				`"concerns_addressed":[{"concern":"a","disposition":"addressed"}]}`, 1, false),
+		Entry("approve with a non-blocking comment → true",
+			`{"verdict":"approve","comments":[{"file":"a.go","line":1,`+
+				`"severity":"nit","blocking":false}],`+
+				`"concerns_addressed":[{"concern":"a","disposition":"addressed"}]}`, 1, true),
+		Entry("an unexamined concern (not-verified) → false",
+			`{"verdict":"approve","comments":[],`+
+				`"concerns_addressed":[{"concern":"a","disposition":"not-verified"}]}`, 1, false),
+		Entry("an absent disposition → false (fail-safe)",
+			`{"verdict":"approve","comments":[],"concerns_addressed":[{"concern":"a"}]}`, 1, false),
+		Entry("an unrecognised disposition → false",
+			`{"verdict":"approve","comments":[],`+
+				`"concerns_addressed":[{"concern":"a","disposition":"looked-at"}]}`, 1, false),
+		Entry("legacy bare-string disposition without the flag wording → true",
+			`{"verdict":"approve","comments":[],`+
+				`"concerns_addressed":["a: examined and fine"]}`, 1, true),
+		Entry("legacy bare-string carrying the unverified wording → false",
+			`{"verdict":"approve","comments":[],`+
+				`"concerns_addressed":["a: not verified yet"]}`, 1, false),
+		Entry("an empty concerns_addressed with one plan concern → false",
+			`{"verdict":"approve","comments":[],"concerns_addressed":[]}`, 1, false),
+		Entry("an empty concerns_addressed with no plan concerns → true",
+			`{"verdict":"approve","comments":[],"concerns_addressed":[]}`, 0, true),
+		Entry("a missing concerns_addressed → false",
+			`{"verdict":"approve","comments":[]}`, 0, false),
+		Entry("prose before the block is still a clean review → true",
+			"Reviewed every file; nothing to report.\n\n"+cleanBody, 2, true),
+	)
+
+	It("never reports a clean review for text the no-review gate would not skip", func() {
+		// Coupling guard: IsCleanReview is only reachable from the skip's
+		// neighbourhood, so its positives must all be reviews that parse.
+		Expect(pkg.ParseVerdict(cleanBody).Verdict).To(Equal(pkg.VerdictApprove))
+		Expect(pkg.IsNoReviewReason(pkg.ParseVerdict(cleanBody).Reason, cleanBody)).To(BeFalse())
+	})
+})

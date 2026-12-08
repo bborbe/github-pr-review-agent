@@ -360,46 +360,110 @@ const ReasonBlockingFindingPresent = "blocking finding present"
 // a list (no over-trigger). Concern prose is never inspected on the object path:
 // only the disposition field is read, so no code path can pattern-match wording.
 func HasUnverifiedConcerns(reviewText string) bool {
-	block, _, ok := findVerdictBlock(reviewText)
+	entries, ok := concernsAddressed(reviewText)
 	if !ok {
 		return false
+	}
+	for _, raw := range entries {
+		if concernUnverified(raw) {
+			return true
+		}
+	}
+	return false
+}
+
+// concernsAddressed returns the raw entries of the review's concerns_addressed
+// list. ok is false when there is no parseable verdict block, or when the field
+// is absent or not a list — in both cases the review carries no disposition
+// evidence, which a caller must never read as "every concern was examined". An
+// explicitly empty list is evidence: it says the plan had no concerns to
+// disposition. An absent field says nothing at all, so it is not evidence.
+func concernsAddressed(reviewText string) ([]json.RawMessage, bool) {
+	block, _, ok := findVerdictBlock(reviewText)
+	if !ok {
+		return nil, false
 	}
 	var payload struct {
 		ConcernsAddressed []json.RawMessage `json:"concerns_addressed"`
 	}
 	if err := json.Unmarshal([]byte(block), &payload); err != nil {
-		return false
+		return nil, false
 	}
-	for _, raw := range payload.ConcernsAddressed {
-		// Legacy bare-string entry: the flag wording is the admission (spec 004
-		// Desired Behavior 5 — a task file written by an older binary is genuinely
-		// re-parsed after an upgrade).
-		var s string
-		if err := json.Unmarshal(raw, &s); err == nil {
-			lower := strings.ToLower(s)
-			if strings.Contains(lower, "not verified") || strings.Contains(lower, "unverified") {
-				return true
-			}
-			continue
+	if payload.ConcernsAddressed == nil {
+		return nil, false
+	}
+	return payload.ConcernsAddressed, true
+}
+
+// concernUnverified reports whether one concerns_addressed entry is an
+// unexamined admission.
+//
+// A legacy bare-string entry carries its admission in the flag wording (spec 004
+// Desired Behavior 5 — a task file written by an older binary is genuinely
+// re-parsed after an upgrade), implemented with strings.Contains, never a regex.
+// An object entry is read by its disposition field alone: `addressed` and
+// `not-an-issue` are concrete, while `not-verified`, an absent disposition and an
+// unrecognised value all stay fail-safe admissions. Concern prose is never
+// inspected on the object path. An entry that is neither a string nor an object
+// (number, nested array) is uninterpretable and is skipped, not counted as an
+// admission.
+func concernUnverified(raw json.RawMessage) bool {
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		lower := strings.ToLower(s)
+		return strings.Contains(lower, "not verified") || strings.Contains(lower, "unverified")
+	}
+	var obj struct {
+		Disposition string `json:"disposition"`
+	}
+	if err := json.Unmarshal(raw, &obj); err == nil {
+		switch obj.Disposition {
+		case "addressed", "not-an-issue":
+			return false
+		default: // not-verified, absent, or unrecognised -> admission
+			return true
 		}
-		// Object entry: only the disposition is read — concern/detail prose is
-		// never inspected. `addressed` and `not-an-issue` pass; `not-verified`,
-		// absent, and unrecognised values stay fail-safe admissions.
-		var obj struct {
-			Disposition string `json:"disposition"`
-		}
-		if err := json.Unmarshal(raw, &obj); err == nil {
-			switch obj.Disposition {
-			case "addressed", "not-an-issue":
-				continue
-			default: // not-verified, absent, or unrecognised -> admission
-				return true
-			}
-		}
-		// Neither a string nor an object (number, nested array): uninterpretable —
-		// skip it and evaluate the remaining entries.
 	}
 	return false
+}
+
+// IsCleanReview reports whether reviewText is a review that RAN, examined every
+// ## Plan concern, and found nothing to report — the one case that must post an
+// APPROVE instead of being mistaken for a run that produced no review.
+//
+// It is the narrowest evidence a run can leave behind: a parseable verdict block
+// that says `approve`, no blocking finding, and a concerns_addressed list in
+// which every entry carries a concrete disposition (`addressed` /
+// `not-an-issue`). planConcernCount is the number of concerns the ## Plan named;
+// a list shorter than that is a dropped concern, which is not clean. A plan with
+// no concerns (0) imposes no length requirement, because there is nothing to
+// disposition.
+//
+// The predicate exists because `empty review text` is not by itself proof that
+// the model failed to review: the `## Review` section is a copy of the run's
+// output, and a run whose copy is blank or prose-only can still have produced
+// this evidence. `IsNoReviewReason` stays the skip's trigger; IsCleanReview is
+// the veto that keeps a clean review out of it.
+func IsCleanReview(reviewText string, planConcernCount int) bool {
+	if ParseVerdict(reviewText).Verdict != VerdictApprove {
+		return false
+	}
+	if HasBlockingFinding(reviewText) {
+		return false
+	}
+	entries, ok := concernsAddressed(reviewText)
+	if !ok {
+		return false
+	}
+	if planConcernCount > 0 && len(entries) < planConcernCount {
+		return false
+	}
+	for _, raw := range entries {
+		if concernUnverified(raw) {
+			return false
+		}
+	}
+	return true
 }
 
 // unverifiedConcernsBudgetNumerator and unverifiedConcernsBudgetDenominator
