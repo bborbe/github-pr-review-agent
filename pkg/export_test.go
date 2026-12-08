@@ -60,6 +60,23 @@ func NewGHTokenCheckStepWithURLForTest(token, url string) *ghTokenCheckStep {
 	return newGHTokenCheckStep(token, url)
 }
 
+// ReviewRunTextForTest exposes checkoutExecutionStep.reviewRunText so the
+// transcript recovery can be driven without a live claude run.
+func ReviewRunTextForTest(
+	ctx context.Context,
+	configDir claudelib.ClaudeConfigDir,
+	reviewBody string,
+	runResult *claudelib.ClaudeResult,
+) string {
+	s := &checkoutExecutionStep{claudeConfigDir: configDir}
+	return s.reviewRunText(ctx, reviewBody, runResult)
+}
+
+// TranscriptReviewTextForTest exposes transcriptReviewText for unit testing.
+func TranscriptReviewTextForTest(configDir, sessionID string) string {
+	return transcriptReviewText(configDir, sessionID)
+}
+
 // PostAndRouteForTest calls postAndRoute on a minimal checkoutExecutionStep,
 // bypassing the Claude runner entirely. The md should already have ## Review
 // populated by the test. This allows unit-testing the posting path without
