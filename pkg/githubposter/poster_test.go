@@ -653,7 +653,11 @@ var _ = Describe("PrPoster", func() {
 			Expect(json.Unmarshal(capturedBody, &body)).To(Succeed())
 			Expect(body["event"]).To(Equal("APPROVE"))
 			Expect(body["commit_id"]).To(Equal(testHeadSHA))
-			Expect(body["body"]).To(Equal("my review summary"))
+			// Every verdict body names the commit it reviewed, so
+			// reviewCoversHead keeps matching after the PR head moves.
+			Expect(body["body"]).To(Equal(
+				"my review summary\n\nReviewed commit: " + testHeadSHA,
+			))
 		})
 	})
 

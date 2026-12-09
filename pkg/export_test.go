@@ -60,12 +60,32 @@ func NewGHTokenCheckStepWithURLForTest(token, url string) *ghTokenCheckStep {
 	return newGHTokenCheckStep(token, url)
 }
 
+// ReviewRunTextForTest exposes checkoutExecutionStep.reviewRunText so the
+// transcript recovery can be driven without a live claude run.
+func ReviewRunTextForTest(
+	ctx context.Context,
+	configDir claudelib.ClaudeConfigDir,
+	reviewBody string,
+	runResult *claudelib.ClaudeResult,
+) string {
+	s := &checkoutExecutionStep{claudeConfigDir: configDir}
+	return s.reviewRunText(ctx, reviewBody, runResult)
+}
+
+// TranscriptReviewTextForTest exposes transcriptReviewText for unit testing.
+func TranscriptReviewTextForTest(configDir, sessionID string) string {
+	return transcriptReviewText(configDir, sessionID)
+}
+
 // PostAndRouteForTest calls postAndRoute on a minimal checkoutExecutionStep,
 // bypassing the Claude runner entirely. The md should already have ## Review
 // populated by the test. This allows unit-testing the posting path without
 // a live Claude process. The step has no configured budget, so the concerns
 // gate fail-closes on any unverified admission regardless of elapsed — that is
 // what its existing rows assert.
+//
+// It models the ordinary path, where the run text and the ## Review body are the
+// same value; the run text is passed empty, so the section decides the verdict.
 func PostAndRouteForTest(
 	ctx context.Context,
 	prPoster PrPoster,
@@ -75,11 +95,46 @@ func PostAndRouteForTest(
 	jobRunTime time.Time,
 	funnelRan bool,
 ) (*agentlib.Result, error) {
+	return PostAndRouteWithRunTextForTest(
+		ctx,
+		prPoster,
+		md,
+		prURLStr,
+		worktreePath,
+		jobRunTime,
+		funnelRan,
+		"",
+	)
+}
+
+// PostAndRouteWithRunTextForTest calls postAndRoute with an explicit run text —
+// the text the run itself produced, which may differ from the ## Review body
+// when that body carries nothing. It exists so the clean-review rescue
+// (resolveReviewBody) can be driven without a live claude run.
+func PostAndRouteWithRunTextForTest(
+	ctx context.Context,
+	prPoster PrPoster,
+	md *agentlib.Markdown,
+	prURLStr string,
+	worktreePath string,
+	jobRunTime time.Time,
+	funnelRan bool,
+	runText string,
+) (*agentlib.Result, error) {
 	s := &checkoutExecutionStep{prPoster: prPoster}
 	// budgetUse 1.0 keeps the gate's fail-safe direction: this helper knows no
 	// budget, so the run counts as fully consumed and an unverified concern
 	// demotes.
-	return s.postAndRoute(ctx, md, prURLStr, worktreePath, jobRunTime, funnelRan, 1.0)
+	return s.postAndRoute(
+		ctx,
+		md,
+		prURLStr,
+		worktreePath,
+		jobRunTime,
+		funnelRan,
+		1.0,
+		runText,
+	)
 }
 
 // PostAndRouteWithBudgetForTest calls postAndRoute on a checkoutExecutionStep
@@ -109,6 +164,7 @@ func PostAndRouteWithBudgetForTest(
 		jobRunTime,
 		funnelRan,
 		budgetFraction(runElapsed, budget.Duration()),
+		"",
 	)
 }
 

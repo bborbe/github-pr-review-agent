@@ -654,6 +654,138 @@ prior review body
 			})
 		})
 
+		Context("clean review: a run that reviewed and found nothing posts an APPROVE", func() {
+			// Regression for the clean-review skip. A clean run's ## Review copy can
+			// carry nothing a reader recognises as a review while the run itself
+			// produced a verdict block that says approve with every ## Plan concern
+			// concretely dispositioned. Treating that as "no review produced" posts
+			// nothing and leaves the PR at REVIEW_REQUIRED forever, which is the
+			// failure this context pins.
+			const (
+				cleanRunText = "```json\n" +
+					`{"verdict":"approve","summary":"Nothing to report.",` +
+					`"comments":[],` +
+					`"concerns_addressed":[` +
+					`{"concern":"correctness: nil map","disposition":"not-an-issue","detail":"examined"},` +
+					`{"concern":"tests: coverage","disposition":"addressed","detail":"test added"}]}` +
+					"\n```\n"
+				planMD = "---\nref: abc123\ntrigger_count: 1\n---\n\n" +
+					"Review the pull request at " + prURL + ".\n\n" +
+					"## Plan\n\n```json\n" +
+					`{"pr_url":"` + prURL + `","concerns":[` +
+					`{"area":"correctness","file":"a.go","note":"nil map"},` +
+					`{"area":"tests","file":"a_test.go","note":"coverage"}]}` +
+					"\n```\n"
+			)
+
+			buildPlanMD := func(ctx context.Context) *agentlib.Markdown {
+				md, err := agentlib.ParseMarkdown(ctx, planMD)
+				Expect(err).NotTo(HaveOccurred())
+				return md
+			}
+
+			It("posts an APPROVE when the section is blank but the run is a clean review", func() {
+				fakePoster := &mocks.PrPoster{}
+				fakePoster.PostReturns(pkg.PostResult{Outcome: "success", ReviewID: 21})
+
+				md := buildPlanMD(ctx) // no ## Review at all — the run text is the only evidence
+				result, err := pkg.PostAndRouteWithRunTextForTest(
+					ctx,
+					fakePoster,
+					md,
+					prURL,
+					"",
+					fixedTime,
+					true,
+					cleanRunText,
+				)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.Status).To(Equal(agentlib.AgentStatusDone))
+				Expect(result.NextPhase).To(Equal("ai_review"))
+
+				Expect(fakePoster.PostCallCount()).To(Equal(1))
+				_, req := fakePoster.PostArgsForCall(0)
+				Expect(req.Verdict).To(Equal(pkg.VerdictApprove))
+				Expect(req.HeadSHA).To(Equal("abc123"))
+
+				// The vault must hold the text the verdict was parsed from.
+				review, ok := md.FindSection("## Review")
+				Expect(ok).To(BeTrue())
+				Expect(review.Body).To(Equal(cleanRunText))
+			})
+
+			It("still skips when the run produced no review at all", func() {
+				fakePoster := &mocks.PrPoster{}
+
+				md := buildPlanMD(ctx)
+				result, err := pkg.PostAndRouteWithRunTextForTest(
+					ctx,
+					fakePoster,
+					md,
+					prURL,
+					"",
+					fixedTime,
+					true,
+					"(tool 'WebFetch' unavailable)",
+				)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.NextPhase).To(Equal("human_review"))
+				Expect(fakePoster.PostCallCount()).To(Equal(0))
+
+				diag, ok := md.FindSection("## Diagnostics")
+				Expect(ok).To(BeTrue())
+				Expect(diag.Body).To(ContainSubstring("outcome: skipped"))
+				Expect(md.Frontmatter["run_outcome"]).To(Equal("no_review"))
+			})
+
+			It("still skips a clean-looking approve that drops a ## Plan concern", func() {
+				// Two plan concerns, one disposition: the review did not cover the
+				// plan, so it is not clean and must not be posted as an APPROVE.
+				fakePoster := &mocks.PrPoster{}
+
+				md := buildPlanMD(ctx)
+				oneConcern := "```json\n" +
+					`{"verdict":"approve","comments":[],` +
+					`"concerns_addressed":[{"concern":"a","disposition":"addressed"}]}` +
+					"\n```\n"
+				result, err := pkg.PostAndRouteWithRunTextForTest(
+					ctx,
+					fakePoster,
+					md,
+					prURL,
+					"",
+					fixedTime,
+					true,
+					oneConcern,
+				)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.NextPhase).To(Equal("human_review"))
+				Expect(fakePoster.PostCallCount()).To(Equal(0))
+			})
+
+			It("never overrides a ## Review section that already carries a review", func() {
+				fakePoster := &mocks.PrPoster{}
+				fakePoster.PostReturns(pkg.PostResult{Outcome: "success", ReviewID: 22})
+
+				md := buildMD(ctx, "### Must Fix (Critical)\n\n- SQL injection in login")
+				_, err := pkg.PostAndRouteWithRunTextForTest(
+					ctx,
+					fakePoster,
+					md,
+					prURL,
+					"",
+					fixedTime,
+					true,
+					cleanRunText,
+				)
+				Expect(err).NotTo(HaveOccurred())
+
+				Expect(fakePoster.PostCallCount()).To(Equal(1))
+				_, req := fakePoster.PostArgsForCall(0)
+				Expect(req.Verdict).To(Equal(pkg.VerdictRequestChanges))
+			})
+		})
+
 		Context("fail-closed gate when a concern is flagged not verified", func() {
 			// funnelRan=true so the funnel gate does not interfere — the unverified-
 			// concerns gate must be what demotes the approve.

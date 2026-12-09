@@ -583,6 +583,7 @@ func (s *checkoutExecutionStep) runChunkedReview(
 		time.Time(s.currentDateTime.Now()),
 		funnel.Ran,
 		maxChunkBudgetUse(results),
+		merged,
 	)
 }
 
@@ -974,9 +975,10 @@ func (s *checkoutExecutionStep) runClaude(
 	}
 
 	// Vault-first invariant: write ## Review BEFORE any API call.
+	reviewBody := reviewBodyFromRun(runResult)
 	md.ReplaceSection(agentlib.Section{
 		Heading: "## Review",
-		Body:    reviewBodyFromRun(runResult),
+		Body:    reviewBody,
 	})
 
 	return s.postAndRoute(
@@ -987,7 +989,46 @@ func (s *checkoutExecutionStep) runClaude(
 		time.Time(s.currentDateTime.Now()),
 		funnelRan,
 		budgetFraction(runElapsed, s.maxDuration.Duration()),
+		s.reviewRunText(ctx, reviewBody, runResult),
 	)
+}
+
+// reviewRunText returns the text the verdict must be parsed from.
+//
+// It is the review body the vault holds, with one exception: when that body
+// carries no review at all, the run's own transcript may still hold the review
+// the final result left behind — the model emitted it in an earlier assistant
+// turn and ended on a closing remark. In that case the recovered text is passed
+// on, so resolveReviewBody can recognise a clean review and post its APPROVE
+// instead of treating the run as having produced none.
+//
+// Every other run keeps the body unchanged: a run with no review anywhere has no
+// transcript text to recover, and a body that already carries a review is never
+// replaced.
+func (s *checkoutExecutionStep) reviewRunText(
+	ctx context.Context,
+	reviewBody string,
+	runResult *claudelib.ClaudeResult,
+) string {
+	if !IsNoReviewReason(ParseVerdict(reviewBody).Reason, reviewBody) {
+		return reviewBody
+	}
+	if runResult == nil || runResult.SessionID == "" {
+		return reviewBody
+	}
+	configDir, err := s.claudeConfigDir.Resolve(ctx)
+	if err != nil || configDir == "" {
+		return reviewBody
+	}
+	recovered := transcriptReviewText(configDir, runResult.SessionID)
+	if recovered == "" {
+		return reviewBody
+	}
+	glog.V(2).Infof(
+		"execution: ## Review carries no review — recovered verdict text from the transcript len=%d",
+		len(recovered),
+	)
+	return recovered
 }
 
 // reviewBodyFromRun returns the text to write as the review body. It prefers the
@@ -1041,6 +1082,9 @@ func (s *checkoutExecutionStep) demotesUnverifiedConcerns(
 // budgetUse is the fraction of a single review's soft budget the work consumed:
 // elapsed/budget for the sequential run, and max(elapsed_i / budget_i) across
 // chunks for a fan-out. The concerns gate keys its demotion decision on it.
+// runText is the text the run itself produced (the model's final output, or the
+// merged chunk body) — the authority on what was reviewed, used when the
+// ## Review copy carries nothing (see resolveReviewBody).
 func (s *checkoutExecutionStep) postAndRoute(
 	ctx context.Context,
 	md *agentlib.Markdown,
@@ -1049,6 +1093,7 @@ func (s *checkoutExecutionStep) postAndRoute(
 	jobRunTime time.Time,
 	funnelRan bool,
 	budgetUse float64,
+	runText string,
 ) (*agentlib.Result, error) {
 	// nil poster = skip posting (cmd/run-task with --skip-post).
 	if s.prPoster == nil {
@@ -1058,11 +1103,10 @@ func (s *checkoutExecutionStep) postAndRoute(
 		}, nil
 	}
 
-	// Extract verdict + summary from ## Review (already written to vault).
-	var reviewBody string
-	if reviewSection, ok := md.FindSection("## Review"); ok && reviewSection != nil {
-		reviewBody = reviewSection.Body
-	}
+	// Extract verdict + summary from ## Review (already written to vault). A
+	// blank section whose run produced a clean review is the one case where the
+	// run text, not the section, decides the verdict — see resolveReviewBody.
+	reviewBody := resolveReviewBody(ctx, md, runText)
 	verdict := ParseVerdict(reviewBody)
 	// A review whose whole body is the fenced verdict block strips to nothing;
 	// ReviewBody falls back to the block's own summary rather than posting the
@@ -1245,6 +1289,12 @@ func (s *checkoutExecutionStep) demotionReasonFor(
 // never changes the routing; mapVerdictAndSummary is untouched (spec 060). The skip
 // stays visible in ## Diagnostics and in the run_outcome stamp, and the
 // human_review routing keeps a no-review run visible to the operator.
+//
+// The one case that never reaches this gate is a CLEAN review: reviewRunText
+// recovers the review from the session transcript when the ## Review copy carries
+// nothing, and resolveReviewBody adopts it once it proves the run reviewed and
+// found nothing (see IsCleanReview). So an empty body here means the run produced
+// no review evidence at all — not that it approved silently.
 // A method rather than a package function, matching its sibling guard
 // resolvePRInfo directly below — both are "decide something about this run, or
 // return an early result from postAndRoute".
@@ -1282,6 +1332,61 @@ func (s *checkoutExecutionStep) noReviewResult(
 		NextPhase: "human_review",
 		Message:   "no review produced — post skipped",
 	}, true
+}
+
+// resolveReviewBody returns the text the verdict must be parsed from.
+//
+// The ## Review section is normally the run's output verbatim, so the two agree.
+// They disagree when the run's final result is a closing remark — the model
+// emitted the review, verdict block included, in an earlier turn and then ended
+// on a note about a background test or "the review is complete". runClaude
+// recovers that earlier text from the session transcript (see reviewRunText), so
+// runText here can carry the review while the section carries only the remark.
+// In that case the run DID review and found nothing, and treating it as "no
+// review produced" leaves the PR at REVIEW_REQUIRED forever with no review on it
+// at all. The recovered text is adopted and written back into ## Review, so the
+// vault holds the text the verdict was parsed from.
+//
+// Every other disagreement keeps the section unchanged: a run that produced no
+// review evidence still routes to the skip, and a section that already carries a
+// review is never overridden.
+func resolveReviewBody(
+	ctx context.Context,
+	md *agentlib.Markdown,
+	runText string,
+) string {
+	var body string
+	if sec, ok := md.FindSection("## Review"); ok && sec != nil {
+		body = sec.Body
+	}
+	if !IsNoReviewReason(ParseVerdict(body).Reason, body) {
+		return body
+	}
+	if !IsCleanReview(runText, planConcernCount(ctx, md)) {
+		return body
+	}
+	glog.V(2).Infof(
+		"execution: ## Review carries no review but the run is a clean review — using the run text len=%d",
+		len(runText),
+	)
+	md.ReplaceSection(agentlib.Section{Heading: "## Review", Body: runText})
+	return runText
+}
+
+// planConcernCount returns how many concerns the ## Plan section named, or 0
+// when there is no plan or it cannot be parsed. A plan that cannot be read
+// imposes no coverage requirement: the clean-review predicate then rests on the
+// verdict block alone rather than on a concern count invented from nothing.
+func planConcernCount(ctx context.Context, md *agentlib.Markdown) int {
+	sec, ok := md.FindSection("## Plan")
+	if !ok || sec == nil {
+		return 0
+	}
+	concerns, err := parsePlanningConcerns(ctx, sec.Body)
+	if err != nil {
+		return 0
+	}
+	return len(concerns)
 }
 
 // postFailureMarker posts a best-effort COMMENT naming a run that ended without
