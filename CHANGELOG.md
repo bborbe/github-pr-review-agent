@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- chore: update golang.org/x/net to v0.64.0, clearing CVE-2026-97044 and CVE-2026-97047 (trivy fails `master` on v0.63.0).
+
 - fix: **a clean review now posts its APPROVE instead of being skipped as "no review produced".** `IsNoReviewReason` treats a `## Review` body with no review content as proof the model failed to review, so `noReviewResult` posted nothing and routed to `human_review` — leaving a PR whose review found nothing at `REVIEW_REQUIRED` forever. The two runs it conflated are now separated: `pkg.IsCleanReview` recognises the narrow evidence a clean run leaves behind (a parseable `approve` verdict, no blocking finding, and every `## Plan` concern carrying a concrete `addressed` / `not-an-issue` disposition in `concerns_addressed`). The evidence is recovered from the session's own transcript (`reviewRunText` → `transcriptReviewText`), because a run's final result is often a closing remark while the verdict block was emitted in an earlier assistant turn; `resolveReviewBody` then adopts that text and writes it back into `## Review`, so the vault holds the text the verdict was parsed from. A run that produced no review evidence anywhere — model error, tool-error marker, empty body, no transcript — still skips and still routes to `human_review`. Every verdict body now ends with the `Reviewed commit: <sha>` footer the poster already reads (`reviewCoversHead`), so an approval keeps naming the commit it covered after the PR head moves — previously nothing wrote that marker, so the at-head check always fell back to `commit_id`, which GitHub rewrites to the current head.
 
 ## v0.23.7
