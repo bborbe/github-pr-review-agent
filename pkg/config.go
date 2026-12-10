@@ -27,6 +27,11 @@ type BitbucketConfig struct {
 	Username string `yaml:"username"`
 }
 
+// ForgejoConfig holds Forgejo-specific configuration.
+type ForgejoConfig struct {
+	Token string `yaml:"token"`
+}
+
 // DefaultModel is the default Claude model to use when not specified in config.
 const DefaultModel = "sonnet"
 
@@ -38,6 +43,10 @@ const DefaultGitHubToken = "PR_REVIEWER_GITHUB_TOKEN"
 // #nosec G101 -- not a credential, just an env var name
 const DefaultBitbucketToken = "BITBUCKET_TOKEN"
 
+// DefaultForgejoToken is the default env var name for the Forgejo token.
+// #nosec G101 -- not a credential, just an env var name
+const DefaultForgejoToken = "FORGEJO_TOKEN"
+
 // DefaultContainerImage is the default Docker image for sandboxed reviews.
 const DefaultContainerImage = "docker.io/bborbe/claude-yolo:v0.2.0"
 
@@ -45,6 +54,7 @@ const DefaultContainerImage = "docker.io/bborbe/claude-yolo:v0.2.0"
 type Config struct {
 	GitHub         GitHubConfig    `yaml:"github"`
 	Bitbucket      BitbucketConfig `yaml:"bitbucket"`
+	Forgejo        ForgejoConfig   `yaml:"forgejo"`
 	Model          string          `yaml:"model"`
 	ContainerImage string          `yaml:"containerImage"`
 	AutoApprove    bool            `yaml:"autoApprove"`
@@ -94,6 +104,15 @@ func (c *Config) ResolvedBitbucketToken() string {
 		return resolveEnvVar(c.Bitbucket.Token)
 	}
 	return os.Getenv(DefaultBitbucketToken)
+}
+
+// ResolvedForgejoToken returns the Forgejo token with environment variable resolution.
+// If no token is configured, falls back to DefaultForgejoToken env var.
+func (c *Config) ResolvedForgejoToken() string {
+	if c.Forgejo.Token != "" {
+		return resolveEnvVar(c.Forgejo.Token)
+	}
+	return os.Getenv(DefaultForgejoToken)
 }
 
 // ResolvedModel returns the configured model if non-empty, otherwise returns DefaultModel.

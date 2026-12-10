@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 - feat: add a Forgejo (Gitea-compatible) PR client `pkg/forgejo` — `GetPRBranches`, `PostComment`, and `Approve`/`NeedsWork` via the Forgejo reviews API (`event: APPROVED|REQUEST_CHANGES`), token auth.
+- feat: route Forgejo PR URLs to a review path — `prurl.PlatformForgejo` → `runForgejo`; `pkg/config.go` `ForgejoConfig` / `FORGEJO_TOKEN`; `submitForgejoReview` posts APPROVED/REQUEST_CHANGES reviews (body carried in the review) or a plain comment. Bumps `github.com/bborbe/maintainer` for `prurl.PlatformForgejo`.
 
 ## v0.23.8
 
