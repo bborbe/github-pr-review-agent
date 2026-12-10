@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- feat: add a Forgejo (Gitea-compatible) PR client `pkg/forgejo` — `GetPRBranches`, `PostComment`, and `Approve`/`NeedsWork` via the Forgejo reviews API (`event: APPROVED|REQUEST_CHANGES`), token auth.
+
 ## v0.23.8
 
 - chore: update golang.org/x/net to v0.64.0, clearing CVE-2026-97044 and CVE-2026-97047 (trivy fails `master` on v0.63.0).
