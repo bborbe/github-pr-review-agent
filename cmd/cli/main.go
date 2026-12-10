@@ -15,6 +15,7 @@ import (
 	"github.com/bborbe/errors"
 	prpkg "github.com/bborbe/github-pr-review-agent/pkg"
 	"github.com/bborbe/github-pr-review-agent/pkg/bitbucket"
+	"github.com/bborbe/github-pr-review-agent/pkg/forgejo"
 	"github.com/bborbe/github-pr-review-agent/pkg/git"
 	"github.com/bborbe/github-pr-review-agent/pkg/github"
 
@@ -92,6 +93,8 @@ func run(ctx context.Context, verbose bool, commentOnly bool) error {
 		return runGitHub(ctx, verbose, commentOnly, cfg, prInfo, repoPath, repoInfo)
 	case prurl.PlatformBitbucket:
 		return runBitbucket(ctx, verbose, commentOnly, cfg, prInfo, repoPath, repoInfo)
+	case prurl.PlatformForgejo:
+		return runForgejo(ctx, verbose, commentOnly, cfg, prInfo, repoPath, repoInfo)
 	default:
 		return errors.Errorf(ctx, "unsupported platform: %s", prInfo.Platform)
 	}
@@ -246,6 +249,86 @@ func runBitbucket(
 		prInfo,
 		reviewText,
 		cfg.Bitbucket.Username,
+	)
+}
+
+// runForgejo handles the Forgejo PR review workflow.
+func runForgejo(
+	ctx context.Context,
+	verbose bool,
+	commentOnly bool,
+	cfg *prpkg.Config,
+	prInfo *prurl.PRInfo,
+	repoPath string,
+	repoInfo *prpkg.RepoInfo,
+) error {
+	// Resolve token and create client
+	resolvedToken := cfg.ResolvedForgejoToken()
+	logTokenStatus(
+		verbose,
+		"forgejo token",
+		cfg.Forgejo.Token,
+		resolvedToken,
+		prpkg.DefaultForgejoToken,
+	)
+	if resolvedToken == "" {
+		return errors.Errorf(ctx, "FORGEJO_TOKEN not set")
+	}
+	fjClient := forgejo.NewClient(resolvedToken)
+
+	// Get PR branch names
+	logAlways("fetching PR #%d metadata...", prInfo.Number)
+	branches, err := fjClient.GetPRBranches(
+		ctx,
+		prInfo.Host,
+		prInfo.Owner,
+		prInfo.Repo,
+		prInfo.Number,
+	)
+	if err != nil {
+		return errors.Wrap(ctx, err, "get PR branches failed")
+	}
+	logVerbose(verbose, "source branch: %s, target branch: %s", branches.Source, branches.Target)
+
+	// Create clone and run review
+	clonePath, cleanup, err := createCloneAndFetch(
+		ctx,
+		verbose,
+		repoPath,
+		branches.Source,
+		prInfo.Number,
+	)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	// Create reviewer
+	reviewer := prpkg.NewDockerReviewer(cfg.ResolvedContainerImage())
+
+	// Run review
+	reviewCommand := buildReviewCommand(repoInfo.ReviewCommand, branches.Target)
+	reviewText, result, err := runReview(
+		ctx,
+		reviewer,
+		clonePath,
+		reviewCommand,
+		cfg.ResolvedModel(),
+		prInfo,
+	)
+	if err != nil {
+		return err
+	}
+
+	// Post comment and submit verdict
+	return submitForgejoReview(
+		ctx,
+		commentOnly,
+		cfg.AutoApprove,
+		result,
+		fjClient,
+		prInfo,
+		reviewText,
 	)
 }
 
@@ -485,6 +568,81 @@ func submitBitbucketReview(
 		return nil
 	}
 
+	logAlways("done")
+	return nil
+}
+
+// submitForgejoReview posts the review to Forgejo. Forgejo carries the review text inside
+// the review event, so an APPROVE/REQUEST_CHANGES verdict does not double-post the body.
+func submitForgejoReview(
+	ctx context.Context,
+	commentOnly bool,
+	autoApprove bool,
+	result prpkg.Result,
+	fjClient forgejo.Client,
+	prInfo *prurl.PRInfo,
+	reviewText string,
+) error {
+	if commentOnly {
+		logAlways("posting comment...")
+		if err := fjClient.PostComment(
+			ctx,
+			prInfo.Host,
+			prInfo.Owner,
+			prInfo.Repo,
+			prInfo.Number,
+			reviewText,
+		); err != nil {
+			return errors.Wrap(ctx, err, "post comment failed")
+		}
+		logAlways("done")
+		return nil
+	}
+
+	if result.Verdict == prpkg.VerdictApprove && autoApprove {
+		logAlways("approving PR...")
+		if err := fjClient.Approve(
+			ctx,
+			prInfo.Host,
+			prInfo.Owner,
+			prInfo.Repo,
+			prInfo.Number,
+			reviewText,
+		); err != nil {
+			return errors.Wrap(ctx, err, "approve failed")
+		}
+		logAlways("done")
+		return nil
+	}
+
+	if result.Verdict == prpkg.VerdictRequestChanges {
+		logAlways("requesting changes...")
+		if err := fjClient.NeedsWork(
+			ctx,
+			prInfo.Host,
+			prInfo.Owner,
+			prInfo.Repo,
+			prInfo.Number,
+			reviewText,
+		); err != nil {
+			return errors.Wrap(ctx, err, "request changes failed")
+		}
+		logAlways("done")
+		return nil
+	}
+
+	// Approve disabled, or no verdict: post the review text as a plain comment.
+	logAlways("posting comment...")
+	if err := fjClient.PostComment(
+		ctx,
+		prInfo.Host,
+		prInfo.Owner,
+		prInfo.Repo,
+		prInfo.Number,
+		reviewText,
+	); err != nil {
+		return errors.Wrap(ctx, err, "post comment failed")
+	}
 	logAlways("done")
 	return nil
 }
