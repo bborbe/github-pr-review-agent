@@ -3163,6 +3163,43 @@ https://github.com/bborbe/maintainer/pull/14
 		Expect(result.Message).NotTo(ContainSubstring("signal: killed"))
 	})
 
+	It("posts nothing when a chunk never started although every started chunk approved", func() {
+		cancelCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+
+		// Chunk 1 approves, and the run is cancelled before chunk 2 is dispatched:
+		// no chunk reports a failure, so the empty slot is the only sign that the
+		// review is incomplete.
+		fakeRunner := &mocks.ClaudeRunnerMock{}
+		fakeRunner.RunStub = func(_ context.Context, _ string) (*claudelib.ClaudeResult, error) {
+			cancel()
+			return &claudelib.ClaudeResult{Result: approveChunkOutput}, nil
+		}
+		funnelRunner := &mocks.FunnelRunner{}
+		funnelRunner.RunReturns(twoChunkFunnel(), nil)
+		fakePoster := &mocks.PrPoster{}
+
+		cfg := pkg.DefaultReviewChunkConfig()
+		cfg.Concurrency = 1
+		step := newStepWithConfig(
+			fakeRunner,
+			fakePoster,
+			funnelRunner,
+			libtime.Duration(25*time.Minute),
+			cfg,
+		)
+
+		md := buildMD()
+		result, err := step.Run(cancelCtx, md)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Status).To(Equal(agentlib.AgentStatusFailed))
+		Expect(result.Message).To(ContainSubstring("chunk 2 never started"))
+		Expect(fakeRunner.RunCallCount()).To(Equal(1))
+		_, exists := md.FindSection("## Review")
+		Expect(exists).To(BeFalse())
+		Expect(fakePoster.PostCallCount()).To(Equal(0))
+	})
+
 	It("stops every in-flight chunk on external cancellation and joins them", func() {
 		const chunkCount = 7
 		var entered int32
