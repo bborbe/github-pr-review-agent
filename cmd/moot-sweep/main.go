@@ -340,7 +340,7 @@ func (a *application) runTickLoop(
 				continue
 			}
 			sweep := prpkg.NewMootSweep(
-				tracker, a.taskReader(), github.NewGHClient(token), sender,
+				tracker, a.taskReader(), github.NewGHClient(token, github.NewGhExec(nil)), sender,
 				libtime.NewCurrentDateTime(),
 			)
 			closed, err := sweep.SweepPass(ctx)

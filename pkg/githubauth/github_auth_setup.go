@@ -7,11 +7,10 @@ package githubauth
 import (
 	"context"
 	stderrors "errors"
-	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/bborbe/errors"
+	"github.com/bborbe/github-pr-review-agent/pkg/github"
 	"github.com/golang/glog"
 )
 
@@ -32,23 +31,20 @@ type Configurator interface {
 // when ghToken is non-empty. When ghToken is empty the Setup call is a no-op
 // so pods that target non-GitHub hosts start cleanly without a token.
 //
-// The token is bound into the exec wrapper here so the gh subprocess receives
-// GH_TOKEN in its env — without that, gh inherits the pod env (which has no
-// token under GitHub App auth) and dies with "You are not logged into any
-// GitHub hosts" even though the IAT was minted successfully.
-func NewGhAuthSetupGit(ghToken string) Configurator {
-	return &ghAuthSetupGit{
-		ghToken: ghToken,
-		execFunc: func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return defaultExecFunc(ctx, ghToken, name, args...)
-		},
-	}
+// The token is bound into the exec chokepoint here so the gh subprocess
+// receives GH_TOKEN in its env — without that, gh inherits the pod env
+// (which has no token under GitHub App auth) and dies with "You are not
+// logged into any GitHub hosts" even though the IAT was minted successfully.
+// Every invocation runs through exec, the counting chokepoint, so
+// `gh auth setup-git` (a non-API subcommand) is excluded from the counters.
+func NewGhAuthSetupGit(ghToken string, exec github.GhExec) Configurator {
+	return &ghAuthSetupGit{ghToken: ghToken, exec: exec}
 }
 
-// ghAuthSetupGit is the real implementation; execFunc is injectable for testing.
+// ghAuthSetupGit is the real implementation; exec is the gh chokepoint.
 type ghAuthSetupGit struct {
-	ghToken  string
-	execFunc func(ctx context.Context, name string, args ...string) ([]byte, error)
+	ghToken string
+	exec    github.GhExec
 }
 
 func (g *ghAuthSetupGit) Setup(ctx context.Context) error {
@@ -57,7 +53,16 @@ func (g *ghAuthSetupGit) Setup(ctx context.Context) error {
 		return nil
 	}
 	glog.V(2).Infof("github-auth-setup: running gh auth setup-git")
-	out, err := g.execFunc(ctx, "gh", "auth", "setup-git")
+	// The subprocess receives a minimal allowlisted env (HOME, PATH,
+	// GH_TOKEN): gh needs HOME to locate ~/.config/gh and PATH to resolve
+	// `git` for `gh auth setup-git`, and restricting the env prevents other
+	// pod secrets from leaking into the gh subprocess or anything gh shells
+	// out to. Output is combined so the caller can scrub secrets out of it.
+	out, _, err := g.exec.Run(ctx, github.GhOptions{
+		Token:      g.ghToken,
+		MinimalEnv: true,
+		Combined:   true,
+	}, "auth", "setup-git")
 	if err != nil {
 		// Scrub the literal token from both the captured output and the wrapped
 		// underlying error message: gh's stdout/stderr (and exec wrappers that
@@ -73,41 +78,6 @@ func (g *ghAuthSetupGit) Setup(ctx context.Context) error {
 	}
 	glog.V(2).Infof("github-auth-setup: gh auth setup-git complete")
 	return nil
-}
-
-// defaultExecFunc is the production exec.CommandContext wrapper. It returns
-// the combined stdout+stderr alongside the exec error so the caller can scrub
-// secrets out of the output before including it in the surfaced error.
-//
-// When ghToken is non-empty the subprocess receives a minimal allowlisted env
-// (HOME, PATH, GH_TOKEN). gh needs HOME to locate ~/.config/gh and PATH to
-// resolve `git` for `gh auth setup-git`. Restricting the env this way prevents
-// other pod secrets (DATABASE_URL, ANTHROPIC_AUTH_TOKEN, GITHUB_APP_PRIVATE_KEY,
-// etc.) from leaking into the gh subprocess or anything gh shells out to.
-//
-// When ghToken is empty the subprocess inherits the parent env unchanged so
-// non-auth callers (tests using `true` / `false`) keep working without
-// special-casing.
-func defaultExecFunc(
-	ctx context.Context,
-	ghToken string,
-	name string,
-	args ...string,
-) ([]byte, error) {
-	// #nosec G204 -- binary is hardcoded "gh" and args are hardcoded ["auth", "setup-git"]; no user input
-	cmd := exec.CommandContext(ctx, name, args...)
-	if ghToken != "" {
-		cmd.Env = []string{
-			"HOME=" + os.Getenv("HOME"),
-			"PATH=" + os.Getenv("PATH"),
-			"GH_TOKEN=" + ghToken,
-		}
-	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return out, errors.Wrapf(ctx, err, "%s %v failed", name, args)
-	}
-	return out, nil
 }
 
 // scrubToken removes every occurrence of token from s. When token is empty the
@@ -140,13 +110,10 @@ type noopAuthSetup struct{}
 
 func (n *noopAuthSetup) Setup(_ context.Context) error { return nil }
 
-// newGhAuthSetupGitWithExecFunc constructs a GhAuthSetupGit with an injected
-// exec function for testing. Exposed to external _test packages via
-// export_test.go (NewGhAuthSetupGitWithExecFunc); kept unexported here so
-// production callers cannot bypass the production exec wrapper.
-func newGhAuthSetupGitWithExecFunc(
-	ghToken string,
-	execFunc func(ctx context.Context, name string, args ...string) ([]byte, error),
-) Configurator {
-	return &ghAuthSetupGit{ghToken: ghToken, execFunc: execFunc}
+// newGhAuthSetupGitWithExec constructs a GhAuthSetupGit with an injected gh
+// chokepoint for testing. Exposed to external _test packages via
+// export_test.go; kept unexported here so production callers cannot bypass
+// the production exec chokepoint.
+func newGhAuthSetupGitWithExec(ghToken string, exec github.GhExec) Configurator {
+	return &ghAuthSetupGit{ghToken: ghToken, exec: exec}
 }

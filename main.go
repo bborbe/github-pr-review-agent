@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"time"
 
@@ -22,6 +23,8 @@ import (
 	prpkg "github.com/bborbe/github-pr-review-agent/pkg"
 	"github.com/bborbe/github-pr-review-agent/pkg/factory"
 	"github.com/bborbe/github-pr-review-agent/pkg/git"
+	"github.com/bborbe/github-pr-review-agent/pkg/github"
+	"github.com/bborbe/github-pr-review-agent/pkg/githubapimetrics"
 	"github.com/bborbe/github-pr-review-agent/pkg/githubauth"
 	libkafka "github.com/bborbe/kafka"
 	libsentry "github.com/bborbe/sentry"
@@ -140,11 +143,24 @@ type application struct {
 
 	PushgatewayURL string `required:"false" arg:"pushgateway-url" env:"PUSHGATEWAY_URL" usage:"Prometheus PushGateway URL"          default:"http://pushgateway:9090"`
 	TaskType       string `required:"false" arg:"task-type"       env:"TASK_TYPE"       usage:"Task type label for metric grouping" default:"unknown"`
+
+	// Cluster is the cluster label stamped on the github_api_* counters.
+	Cluster string `required:"false" arg:"cluster" env:"CLUSTER" usage:"Cluster name stamped on the github_api_* counters' cluster label" default:"nuke"`
 }
 
 //nolint:funlen // wires Run from validated config into RunAgent — extracting any chunk hurts readability without reducing complexity. 82 lines, 2 over the 80-line cap.
 func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 	registry := prometheus.NewRegistry()
+	apiMetrics := githubapimetrics.New(
+		registry,
+		githubapimetrics.Credential(a.AppID),
+		a.Cluster,
+	)
+	// githubapp.MintIAT mints the installation token through
+	// http.DefaultTransport. Wrap it before resolveAuth so the mint is counted
+	// on the same counters as every other GitHub call; CountingTransport is
+	// idempotent, so the per-client wraps in the factory still count once.
+	http.DefaultTransport = apiMetrics.CountingTransport(http.DefaultTransport)
 	jobMetrics := libmetrics.NewJobMetrics(registry, libtime.NewCurrentDateTime())
 	pusher := push.New(a.PushgatewayURL, libmetrics.BuildJobMetricsName(agentName)).
 		Grouping("agent", agentName).
@@ -216,7 +232,7 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 	}
 	defer cleanup()
 
-	agent, err := a.dispatchAgent(ctx, repoAllowlist, resolvedToken, jobMetrics)
+	agent, err := a.dispatchAgent(ctx, repoAllowlist, resolvedToken, jobMetrics, apiMetrics)
 	if err != nil {
 		jobMetrics.RecordRun(agentlib.AgentStatusFailed)
 		jobMetrics.RecordDuration(time.Since(start))
@@ -239,13 +255,17 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 		MaxReviewDuration:           a.MaxReviewDuration,
 		PRStatePollInterval:         a.PRStatePollInterval,
 		RepoAllowlist:               repoAllowlist,
-		AuthSetup:                   githubauth.NewGhAuthSetupGit(resolvedToken),
-		Phase:                       a.Phase,
-		BotLogin:                    a.BotLogin,
-		TaskContent:                 a.TaskContent,
-		Deliverer:                   deliverer,
-		Agent:                       agent,
-		CurrentDateTime:             libtime.NewCurrentDateTime(),
+		AuthSetup: githubauth.NewGhAuthSetupGit(
+			resolvedToken,
+			github.NewGhExec(apiMetrics),
+		),
+		Phase:           a.Phase,
+		BotLogin:        a.BotLogin,
+		TaskContent:     a.TaskContent,
+		Deliverer:       deliverer,
+		Agent:           agent,
+		CurrentDateTime: libtime.NewCurrentDateTime(),
+		APIMetrics:      apiMetrics,
 	})
 	if err != nil {
 		jobMetrics.RecordRun(agentlib.AgentStatusFailed)
@@ -310,6 +330,7 @@ func (a *application) dispatchAgent(
 	repoAllowlist []string,
 	resolvedToken string,
 	jobMetrics libmetrics.JobMetrics,
+	apiMetrics githubapimetrics.Metrics,
 ) (*agentlib.Agent, error) {
 	env := a.agentEnv(resolvedToken)
 	repoManager := git.NewRepoManager(git.WorkdirConfig{
@@ -354,6 +375,7 @@ func (a *application) dispatchAgent(
 		},
 		a.PRStatePollInterval,
 		jobMetrics,
+		apiMetrics,
 	)
 	agent, err := provider.Get(ctx, agentlib.TaskType(a.TaskType))
 	if err != nil {

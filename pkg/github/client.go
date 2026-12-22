@@ -5,12 +5,9 @@
 package github
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -52,14 +49,16 @@ type Client interface {
 	NotifySuperseded(ctx context.Context, prURL, ref, headRefOid, runID string) error
 }
 
-// NewGHClient creates a Client that uses the gh CLI.
+// NewGHClient creates a Client that uses the gh CLI through exec, the
+// counting chokepoint every gh invocation routes through.
 // If token is non-empty, it will be passed to gh CLI via GH_TOKEN env var.
-func NewGHClient(token string) Client {
-	return &ghClient{token: token}
+func NewGHClient(token string, exec GhExec) Client {
+	return &ghClient{token: token, exec: exec}
 }
 
 type ghClient struct {
 	token string
+	exec  GhExec
 }
 
 // GetPRBranches fetches the source and target branch names for a pull request.
@@ -71,33 +70,23 @@ func (c *ghClient) GetPRBranches(
 	repoArg := fmt.Sprintf("%s/%s", owner, repo)
 	numberArg := strconv.Itoa(number)
 
-	// #nosec G204 -- args are validated by caller, owner/repo from URL parsing
-	cmd := exec.CommandContext(ctx, "gh", "pr", "view",
+	stdout, stderr, err := c.exec.Run(ctx, GhOptions{Token: c.token},
+		"pr", "view",
 		numberArg,
 		"--repo", repoArg,
 		"--json", "headRefName,baseRefName",
 		"--jq", ".headRefName + \"\\n\" + .baseRefName",
 	)
-
-	// Set GH_TOKEN if configured
-	if c.token != "" {
-		cmd.Env = append(os.Environ(), "GH_TOKEN="+c.token)
-	}
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
+	if err != nil {
 		return PRBranches{}, errors.Wrapf(
 			ctx,
 			err,
 			"gh pr view failed: %s",
-			strings.TrimSpace(stderr.String()),
+			strings.TrimSpace(string(stderr)),
 		)
 	}
 
-	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	lines := strings.Split(strings.TrimSpace(string(stdout)), "\n")
 	if len(lines) < 2 || lines[0] == "" || lines[1] == "" {
 		return PRBranches{}, errors.Errorf(ctx, "gh pr view returned incomplete branch info")
 	}
@@ -118,27 +107,18 @@ func (c *ghClient) PostComment(
 	repoArg := fmt.Sprintf("%s/%s", owner, repo)
 	numberArg := strconv.Itoa(number)
 
-	// #nosec G204 -- args are validated by caller, owner/repo from URL parsing
-	cmd := exec.CommandContext(ctx, "gh", "pr", "comment",
+	_, stderr, err := c.exec.Run(ctx, GhOptions{Token: c.token},
+		"pr", "comment",
 		numberArg,
 		"--repo", repoArg,
 		"--body", body,
 	)
-
-	// Set GH_TOKEN if configured
-	if c.token != "" {
-		cmd.Env = append(os.Environ(), "GH_TOKEN="+c.token)
-	}
-
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
+	if err != nil {
 		return errors.Wrapf(
 			ctx,
 			err,
 			"gh pr comment failed: %s",
-			strings.TrimSpace(stderr.String()),
+			strings.TrimSpace(string(stderr)),
 		)
 	}
 
@@ -153,28 +133,18 @@ func (c *ghClient) PRState(
 	ctx context.Context,
 	prURL string,
 ) (state, mergedAt, headRefOid string, err error) {
-	// #nosec G204 -- args are validated by caller, prURL from URL parsing
-	cmd := exec.CommandContext(ctx, "gh", "pr", "view",
+	stdout, stderr, err := c.exec.Run(ctx, GhOptions{Token: c.token},
+		"pr", "view",
 		prURL,
 		"--json", "state,mergedAt,headRefOid",
 	)
-
-	// Set GH_TOKEN if configured
-	if c.token != "" {
-		cmd.Env = append(os.Environ(), "GH_TOKEN="+c.token)
-	}
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
+	if err != nil {
 		glog.V(2).Infof("gh pr view pr_url=%s err=%v", prURL, err)
 		return "", "", "", errors.Wrapf(
 			ctx,
 			err,
 			"gh pr view failed: %s",
-			strings.TrimSpace(stderr.String()),
+			strings.TrimSpace(string(stderr)),
 		)
 	}
 
@@ -183,14 +153,14 @@ func (c *ghClient) PRState(
 		MergedAt   string `json:"mergedAt"`
 		HeadRefOid string `json:"headRefOid"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(stdout, &result); err != nil {
 		glog.V(2).
-			Infof("gh pr view pr_url=%s err=%v body=%q", prURL, err, strings.TrimSpace(stdout.String()))
+			Infof("gh pr view pr_url=%s err=%v body=%q", prURL, err, strings.TrimSpace(string(stdout)))
 		return "", "", "", errors.Wrapf(
 			ctx,
 			err,
 			"gh pr view returned unparseable JSON: %s",
-			strings.TrimSpace(stdout.String()),
+			strings.TrimSpace(string(stdout)),
 		)
 	}
 
@@ -212,29 +182,20 @@ func (c *ghClient) PRDiff(
 	ctx context.Context,
 	prURL string,
 ) (string, error) {
-	// #nosec G204 -- args are validated by caller, prURL from URL parsing
-	cmd := exec.CommandContext(ctx, "gh", "pr", "diff", prURL)
-
-	// Set GH_TOKEN if configured
-	if c.token != "" {
-		cmd.Env = append(os.Environ(), "GH_TOKEN="+c.token)
-	}
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
+	stdout, stderr, err := c.exec.Run(ctx, GhOptions{Token: c.token},
+		"pr", "diff", prURL,
+	)
+	if err != nil {
 		glog.V(2).Infof("gh pr diff pr_url=%s err=%v", prURL, err)
 		return "", errors.Wrapf(
 			ctx,
 			err,
 			"gh pr diff failed: %s",
-			strings.TrimSpace(stderr.String()),
+			strings.TrimSpace(string(stderr)),
 		)
 	}
 
-	return stdout.String(), nil
+	return string(stdout), nil
 }
 
 // maxSupersededNoticeBody hard-caps the superseded-notice body. The notice is a
@@ -289,19 +250,16 @@ func (c *ghClient) NotifySuperseded(
 ) error {
 	body := buildSupersededNoticeBody(ref, headRefOid, runID)
 
-	// #nosec G204 -- args are validated by caller, prURL from URL parsing
-	cmd := exec.CommandContext(ctx, "gh", "pr", "review", prURL, "--comment", "--body", body)
-
-	// Set GH_TOKEN if configured
-	if c.token != "" {
-		cmd.Env = append(os.Environ(), "GH_TOKEN="+c.token)
-	}
-
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		return errors.Wrapf(ctx, err, "gh pr review failed: %s", strings.TrimSpace(stderr.String()))
+	_, stderr, err := c.exec.Run(ctx, GhOptions{Token: c.token},
+		"pr", "review", prURL, "--comment", "--body", body,
+	)
+	if err != nil {
+		return errors.Wrapf(
+			ctx,
+			err,
+			"gh pr review failed: %s",
+			strings.TrimSpace(string(stderr)),
+		)
 	}
 
 	return nil
@@ -337,19 +295,14 @@ func (c *ghClient) SubmitReview(
 
 	args = append(args, "--body", body)
 
-	// #nosec G204 -- args are validated by caller, owner/repo from URL parsing
-	cmd := exec.CommandContext(ctx, "gh", args...)
-
-	// Set GH_TOKEN if configured
-	if c.token != "" {
-		cmd.Env = append(os.Environ(), "GH_TOKEN="+c.token)
-	}
-
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		return errors.Wrapf(ctx, err, "gh pr review failed: %s", strings.TrimSpace(stderr.String()))
+	_, stderr, err := c.exec.Run(ctx, GhOptions{Token: c.token}, args...)
+	if err != nil {
+		return errors.Wrapf(
+			ctx,
+			err,
+			"gh pr review failed: %s",
+			strings.TrimSpace(string(stderr)),
+		)
 	}
 
 	return nil

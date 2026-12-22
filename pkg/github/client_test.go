@@ -25,30 +25,30 @@ var _ = Describe("Client", func() {
 
 	Context("NewGHClient", func() {
 		It("creates a non-nil client with empty token", func() {
-			client := github.NewGHClient("")
+			client := github.NewGHClient("", github.NewGhExec(nil))
 			Expect(client).NotTo(BeNil())
 		})
 
 		It("creates a non-nil client with token", func() {
-			client := github.NewGHClient("test-token")
+			client := github.NewGHClient("test-token", github.NewGhExec(nil))
 			Expect(client).NotTo(BeNil())
 		})
 
 		It("implements Client interface", func() {
-			var _ github.Client = github.NewGHClient("") //nolint:staticcheck
+			var _ github.Client = github.NewGHClient("", github.NewGhExec(nil)) //nolint:staticcheck
 		})
 	})
 
 	Context("GetPRBranches", func() {
 		It("requires valid context", func() {
-			client := github.NewGHClient("")
+			client := github.NewGHClient("", github.NewGhExec(nil))
 			_, err := client.GetPRBranches(ctx, "owner", "repo", 123)
 			// Will fail in test env without gh CLI, but validates interface contract
 			Expect(err).To(HaveOccurred())
 		})
 
 		It("respects context cancellation", func() {
-			client := github.NewGHClient("")
+			client := github.NewGHClient("", github.NewGhExec(nil))
 			cancelCtx, cancel := context.WithCancel(ctx)
 			cancel() // Cancel immediately
 			_, err := client.GetPRBranches(cancelCtx, "owner", "repo", 123)
@@ -58,14 +58,14 @@ var _ = Describe("Client", func() {
 
 	Context("PostComment", func() {
 		It("requires valid context", func() {
-			client := github.NewGHClient("")
+			client := github.NewGHClient("", github.NewGhExec(nil))
 			err := client.PostComment(ctx, "owner", "repo", 123, "test comment")
 			// Will fail in test env without gh CLI, but validates interface contract
 			Expect(err).To(HaveOccurred())
 		})
 
 		It("respects context cancellation", func() {
-			client := github.NewGHClient("")
+			client := github.NewGHClient("", github.NewGhExec(nil))
 			cancelCtx, cancel := context.WithCancel(ctx)
 			cancel() // Cancel immediately
 			err := client.PostComment(cancelCtx, "owner", "repo", 123, "test comment")
@@ -75,7 +75,7 @@ var _ = Describe("Client", func() {
 
 	Context("SubmitReview", func() {
 		It("returns error for unknown verdict", func() {
-			client := github.NewGHClient("")
+			client := github.NewGHClient("", github.NewGhExec(nil))
 			err := client.SubmitReview(
 				ctx,
 				"owner",
@@ -89,7 +89,7 @@ var _ = Describe("Client", func() {
 		})
 
 		It("respects context cancellation", func() {
-			client := github.NewGHClient("")
+			client := github.NewGHClient("", github.NewGhExec(nil))
 			cancelCtx, cancel := context.WithCancel(ctx)
 			cancel() // Cancel immediately
 			err := client.SubmitReview(
@@ -114,7 +114,7 @@ var _ = Describe("Client", func() {
 
 	Context("NotifySuperseded", func() {
 		It("respects context cancellation", func() {
-			client := github.NewGHClient("")
+			client := github.NewGHClient("", github.NewGhExec(nil))
 			cancelCtx, cancel := context.WithCancel(ctx)
 			cancel() // Cancel immediately
 			err := client.NotifySuperseded(
@@ -128,7 +128,7 @@ var _ = Describe("Client", func() {
 		})
 
 		It("fails for an unreachable PR URL", func() {
-			client := github.NewGHClient("")
+			client := github.NewGHClient("", github.NewGhExec(nil))
 			err := client.NotifySuperseded(
 				ctx,
 				"https://github.com/nonexistent-owner/nonexistent-repo/pull/1",
@@ -179,7 +179,7 @@ var _ = Describe("Client", func() {
 
 	Context("PRState", func() {
 		It("fails for an unreachable PR URL", func() {
-			client := github.NewGHClient("")
+			client := github.NewGHClient("", github.NewGhExec(nil))
 			_, _, _, err := client.PRState(
 				ctx,
 				"https://github.com/nonexistent-owner/nonexistent-repo/pull/1",
@@ -190,7 +190,7 @@ var _ = Describe("Client", func() {
 		})
 
 		It("respects context cancellation", func() {
-			client := github.NewGHClient("")
+			client := github.NewGHClient("", github.NewGhExec(nil))
 			cancelCtx, cancel := context.WithCancel(ctx)
 			cancel() // Cancel immediately
 			_, _, _, err := client.PRState(
@@ -210,7 +210,7 @@ var _ = Describe("Client", func() {
 
 	Context("PRDiff", func() {
 		It("fails for an unreachable PR URL", func() {
-			client := github.NewGHClient("")
+			client := github.NewGHClient("", github.NewGhExec(nil))
 			_, err := client.PRDiff(
 				ctx,
 				"https://github.com/nonexistent-owner/nonexistent-repo/pull/1",
@@ -221,7 +221,7 @@ var _ = Describe("Client", func() {
 		})
 
 		It("respects context cancellation", func() {
-			client := github.NewGHClient("")
+			client := github.NewGHClient("", github.NewGhExec(nil))
 			cancelCtx, cancel := context.WithCancel(ctx)
 			cancel() // Cancel immediately
 			_, err := client.PRDiff(

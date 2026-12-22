@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- feat: count this agent's GitHub API calls on the shared `github_api_calls_total` / `github_api_rate_limited_total` counters, split by rate-limit bucket (`core` / `search` / `graphql`) and stamped with `service="github-pr-review-agent"`, the App id as `credential` and `CLUSTER` (default `nuke`), registered on the per-run pushgateway registry. Two boundaries are counted: an in-process HTTP counting transport on the poster, verifier, `/rate_limit` preflight and installation-token clients (filtered to `api.github.com` / `github.com` hosts) and one `gh` exec chokepoint in `pkg/github/exec.go` for all six client invocations plus `gh auth setup-git` (excluded as a non-API subcommand); `gh` invocations are counted, not the child process's HTTP round trips.
+
 ## v0.24.1
 
 - test: a chunked review in which one chunk never started posts nothing, even when every started chunk approved. Removing that guard from `runChunkedReview` failed no test before.

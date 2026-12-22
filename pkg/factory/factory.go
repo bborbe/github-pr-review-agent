@@ -23,6 +23,7 @@ import (
 	"github.com/bborbe/github-pr-review-agent/pkg/citations"
 	"github.com/bborbe/github-pr-review-agent/pkg/git"
 	"github.com/bborbe/github-pr-review-agent/pkg/github"
+	"github.com/bborbe/github-pr-review-agent/pkg/githubapimetrics"
 	"github.com/bborbe/github-pr-review-agent/pkg/githubposter"
 	"github.com/bborbe/github-pr-review-agent/pkg/prompts"
 	"github.com/bborbe/github-pr-review-agent/pkg/security"
@@ -191,9 +192,13 @@ func CreateFileResultDeliverer(filePath string) agentlib.ResultDeliverer {
 func CreatePrPoster(
 	token, botLogin string,
 	currentDateTime libtime.CurrentDateTimeGetter,
+	apiMetrics githubapimetrics.Metrics,
 ) prpkg.PrPoster {
 	return githubposter.NewPrPoster(
-		&http.Client{Timeout: 15 * time.Second},
+		&http.Client{
+			Timeout:   15 * time.Second,
+			Transport: githubapimetrics.OrNoop(apiMetrics).CountingTransport(http.DefaultTransport),
+		},
 		token,
 		botLogin,
 		currentDateTime,
@@ -205,9 +210,13 @@ func CreatePrPoster(
 func CreateReviewVerifier(
 	token, botLogin string,
 	currentDateTime libtime.CurrentDateTimeGetter,
+	apiMetrics githubapimetrics.Metrics,
 ) prpkg.ReviewVerifier {
 	return githubposter.NewReviewVerifier(
-		&http.Client{Timeout: 15 * time.Second},
+		&http.Client{
+			Timeout:   15 * time.Second,
+			Transport: githubapimetrics.OrNoop(apiMetrics).CountingTransport(http.DefaultTransport),
+		},
 		token,
 		botLogin,
 		currentDateTime,
@@ -243,6 +252,7 @@ func CreateAgent(
 	chunkConfig prpkg.ReviewChunkConfig,
 	prStatePollInterval libtime.Duration,
 	usage libmetrics.JobMetrics,
+	apiMetrics githubapimetrics.Metrics,
 ) *agentlib.Agent {
 	return agentlib.NewAgent(createPhases(
 		claudeConfigDir,
@@ -260,6 +270,7 @@ func CreateAgent(
 		chunkConfig,
 		prStatePollInterval,
 		usage,
+		apiMetrics,
 	)...)
 }
 
@@ -283,6 +294,7 @@ func createPhases(
 	chunkConfig prpkg.ReviewChunkConfig,
 	prStatePollInterval libtime.Duration,
 	usage libmetrics.JobMetrics,
+	apiMetrics githubapimetrics.Metrics,
 ) []agentlib.Phase {
 	botLogin := ResolveBotLogin(env)
 	// The human owner stamped onto every human_review routing. Empty disables the
@@ -290,7 +302,7 @@ func createPhases(
 	// warning for an unset value lives at the caller (main), not here: a Create*
 	// factory stays pure composition, with no conditional and no I/O.
 	humanReviewOwner := ResolveHumanReviewOwner(env)
-	tokenCheck := prpkg.NewGHTokenCheckStep(ghToken)
+	tokenCheck := prpkg.NewGHTokenCheckStepWithMetrics(ghToken, apiMetrics)
 	// Every phase gets the PR-URL preflight so a URL-less task cannot burn a
 	// full review and then fail in the post step with failure_step=
 	// pr_url_extraction (2026-10-24 prod incident, task 55d44221). Prepended
@@ -299,8 +311,8 @@ func createPhases(
 	// needs_input for a missing URL.
 	prURLCheck := prpkg.NewPRURLPreflightStep()
 	// Live GitHub PR-state client shared by every phase's prStateCheck
-	// pre/post-flight (gh CLI wrapper, reuses the ghToken auth path).
-	prStateClient := github.NewGHClient(ghToken)
+	// pre/post-flight (gh CLI chokepoint, reuses the ghToken auth path).
+	prStateClient := github.NewGHClient(ghToken, github.NewGhExec(apiMetrics))
 	planningPhase := agentlib.NewPhase(
 		"planning",
 		tokenCheck,
@@ -371,10 +383,11 @@ func CreateAgentProvider(
 	chunkConfig prpkg.ReviewChunkConfig,
 	prStatePollInterval libtime.Duration,
 	usage libmetrics.JobMetrics,
+	apiMetrics githubapimetrics.Metrics,
 ) agentlib.AgentProvider {
 	botLogin := ResolveBotLogin(env)
-	poster := CreatePrPoster(ghToken, botLogin, currentDateTime)
-	verifier := CreateReviewVerifier(ghToken, botLogin, currentDateTime)
+	poster := CreatePrPoster(ghToken, botLogin, currentDateTime, apiMetrics)
+	verifier := CreateReviewVerifier(ghToken, botLogin, currentDateTime, apiMetrics)
 	domainAgent := CreateAgent(
 		claudeConfigDir,
 		agentDir,
@@ -391,6 +404,7 @@ func CreateAgentProvider(
 		chunkConfig,
 		prStatePollInterval,
 		usage,
+		apiMetrics,
 	)
 	healthcheckRunner := CreateClaudeRunner(
 		claudeConfigDir,
@@ -411,7 +425,7 @@ func CreateAgentProvider(
 	// task_type pr-override, not the phase name, is what routes here, so there
 	// is no collision with the review agent's execution phase.
 	overrideAgent := agentlib.NewAgent(
-		createOverridePhase(ghToken, poster, botLogin, ResolveHumanReviewOwner(env)),
+		createOverridePhase(ghToken, poster, botLogin, ResolveHumanReviewOwner(env), apiMetrics),
 	)
 
 	return agentlib.NewAgentProvider(serviceName, map[agentlib.TaskType]*agentlib.Agent{
@@ -428,10 +442,11 @@ func createOverridePhase(
 	poster prpkg.PrPoster,
 	botLogin string,
 	humanReviewOwner string,
+	apiMetrics githubapimetrics.Metrics,
 ) agentlib.Phase {
 	return agentlib.NewPhase(
 		domain.TaskPhaseExecution,
-		prpkg.NewGHTokenCheckStep(ghToken),
+		prpkg.NewGHTokenCheckStepWithMetrics(ghToken, apiMetrics),
 		prpkg.NewHumanReviewOwnerStep(
 			prpkg.NewOverrideStep(poster, botLogin),
 			humanReviewOwner,
