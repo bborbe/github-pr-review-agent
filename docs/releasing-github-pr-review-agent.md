@@ -51,13 +51,13 @@ spawned by the agent-task-executor from a Kafka PR-review task.
 VERSION=vX.Y.Z make buca   # build + push docker.io/bborbe/github-pr-review-agent:vX.Y.Z, then apply
 ```
 
-Deploy specifics — both version sources live in `~/Documents/workspaces/nuke/github-pr-reviewer/`:
+Deploy specifics — both version sources live in `~/code/nuke/github-pr-reviewer/`:
 (1) `values-dev.yaml` and `values-prod.yaml` — the `agent.tag` field in each;
 (2) `Makefile` — the `AGENT_TAG_dev` and `AGENT_TAG_prod` variables. Bump BOTH sources
 in lockstep on every deploy, then mirror + apply dev first, then prod:
 
 ```bash
-cd ~/Documents/workspaces/nuke/github-pr-reviewer
+cd ~/code/nuke/github-pr-reviewer
 BRANCH=dev make mirror && BRANCH=dev make apply
 BRANCH=master make mirror && BRANCH=master make apply
 ```
