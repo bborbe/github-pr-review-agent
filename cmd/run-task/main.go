@@ -193,6 +193,7 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 		BotLogin:                    a.BotLogin,
 		HumanReviewOwner:            a.HumanReviewOwner,
 		SkipPost:                    a.SkipPost,
+		CurrentDateTime:             libtime.NewCurrentDateTime(),
 	})
 	if err != nil {
 		return errors.Wrap(ctx, err, "agent run failed")

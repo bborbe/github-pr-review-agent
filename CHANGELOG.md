@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- feat: add `cmd/run-task/review-pr.sh`, which reviews one `bborbe/*` pull request on the local machine without the task queue; it posts nothing unless `--post` is given, reads the App key from TeamVault for each run and keeps the caller's `~/.claude` untouched
+- fix: `cmd/run-task` panicked with a nil pointer after every finished execution phase because it never set `RunConfig.CurrentDateTime`
+
 ## v0.25.1
 
 - fix: bound the `hack/build-cluster.sh` vendor-image rewrite to the `vendor` init container's own `image:` line (a non-golang vendor image no longer leaks the flag into later containers) and keep an `@sha256:` digest pin attached
