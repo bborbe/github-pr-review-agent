@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- fix: derive the `hack/build-job.yaml` `vendor` init container's Go image from the built ref's `go.mod` `go` directive in `hack/build-cluster.sh` (`golang:<directive>`), so a Go bump no longer leaves the build job behind
+
 ## v0.25.0
 
 - feat: count this agent's GitHub API calls on the shared `github_api_calls_total` / `github_api_rate_limited_total` counters, split by rate-limit bucket (`core` / `search` / `graphql`) and stamped with `service="github-pr-review-agent"`, the App id as `credential` and `CLUSTER` (default `nuke`), registered on the per-run pushgateway registry. Two boundaries are counted: an in-process HTTP counting transport on the poster, verifier, `/rate_limit` preflight and installation-token clients (filtered to `api.github.com` / `github.com` hosts) and one `gh` exec chokepoint in `pkg/github/exec.go` for all six client invocations plus `gh auth setup-git` (excluded as a non-API subcommand); `gh` invocations are counted, not the child process's HTTP round trips.
