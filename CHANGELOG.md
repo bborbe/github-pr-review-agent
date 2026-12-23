@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.26.0
 
 - feat: add `cmd/run-task/review-pr.sh`, which reviews one `bborbe/*` pull request on the local machine without the task queue; it posts nothing unless `--post` is given, reads the App key from TeamVault for each run and leaves the caller's Claude configuration untouched
 - fix: a review of a second pull request in an already cloned repository failed with `invalid reference`, because the fetch into the cached bare clone updated only the default branch
