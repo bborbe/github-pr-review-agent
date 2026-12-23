@@ -167,37 +167,48 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 	}
 	a.warnHumanReviewOwner()
 
-	authSetup := githubauth.NewNoopAuthSetup()
-	result, err := factory.RunAgent(ctx, factory.RunConfig{
+	runConfig := a.createRunConfig(repoAllowlist, chunkConfig)
+	runConfig.GHToken = resolvedToken
+	runConfig.ReposPath = reposPath
+	runConfig.WorkPath = workPath
+	runConfig.TaskContent = string(taskContent)
+	runConfig.Deliverer = deliverer
+	result, err := factory.RunAgent(ctx, runConfig)
+	if err != nil {
+		return errors.Wrap(ctx, err, "agent run failed")
+	}
+	return agentlib.PrintResult(ctx, result)
+}
+
+// createRunConfig builds the part of the RunConfig that needs no I/O. It is
+// separate from Run so a test can check the wiring: a dependency missing here
+// only shows up as a panic at the end of a complete review.
+func (a *application) createRunConfig(
+	repoAllowlist []string,
+	chunkConfig prpkg.ReviewChunkConfig,
+) factory.RunConfig {
+	return factory.RunConfig{
 		ClaudeConfigDir:             a.ClaudeConfigDir,
 		AgentDir:                    a.AgentDir,
 		Model:                       a.AnthropicModel,
-		GHToken:                     resolvedToken,
 		AnthropicBaseURL:            a.AnthropicBaseURL,
 		AnthropicAuthToken:          a.AnthropicAuthToken,
 		AnthropicDefaultOpusModel:   a.AnthropicDefaultOpusModel,
 		AnthropicDefaultSonnetModel: a.AnthropicDefaultSonnetModel,
 		AnthropicDefaultHaikuModel:  a.AnthropicDefaultHaikuModel,
 		AnthropicDefaultFableModel:  a.AnthropicDefaultFableModel,
-		ReposPath:                   reposPath,
-		WorkPath:                    workPath,
 		ReviewMode:                  a.ReviewMode,
 		MaxReviewDuration:           a.MaxReviewDuration,
 		PRStatePollInterval:         a.PRStatePollInterval,
 		ReviewChunkConfig:           chunkConfig,
 		RepoAllowlist:               repoAllowlist,
-		AuthSetup:                   authSetup,
+		AuthSetup:                   githubauth.NewNoopAuthSetup(),
 		Phase:                       a.Phase,
-		TaskContent:                 string(taskContent),
-		Deliverer:                   deliverer,
 		BotLogin:                    a.BotLogin,
 		HumanReviewOwner:            a.HumanReviewOwner,
 		SkipPost:                    a.SkipPost,
-	})
-	if err != nil {
-		return errors.Wrap(ctx, err, "agent run failed")
+		CurrentDateTime:             libtime.NewCurrentDateTime(),
 	}
-	return agentlib.PrintResult(ctx, result)
 }
 
 // warnHumanReviewOwner logs when the owner is unset or malformed. Same wording

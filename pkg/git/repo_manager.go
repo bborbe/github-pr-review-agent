@@ -116,8 +116,14 @@ func (r *repoManager) EnsureBareClone(ctx context.Context, cloneURL string) (str
 		return r.cloneBare(ctx, cloneURL, barePath)
 	}
 
-	// Valid bare repo: fetch updates.
-	if err := r.runGitCmd(ctx, barePath, "fetch", "--prune", "origin"); err != nil {
+	// Valid bare repo: fetch updates. The refspec is explicit because
+	// `git clone --bare` configures none: without it, fetch updates only
+	// FETCH_HEAD for the default branch and a commit on a branch pushed after
+	// the clone stays unknown. refs/remotes/origin instead of refs/heads, since
+	// git refuses to fetch into a branch that a worktree has checked out.
+	if err := r.runGitCmd(
+		ctx, barePath, "fetch", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*",
+	); err != nil {
 		return "", errors.Wrap(ctx, err, "git fetch failed")
 	}
 

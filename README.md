@@ -35,6 +35,27 @@ go run ./cmd/run-task --task-file=/path/to/task.md --phase=execution --skip-post
 go run ./cmd/cli --comment-only https://github.com/owner/repo/pull/42
 ```
 
+### Review a pull request without the queue
+
+When the task queue is stuck, `cmd/run-task/review-pr.sh` runs the same three
+phases on your machine:
+
+```bash
+cmd/run-task/review-pr.sh https://github.com/bborbe/repo/pull/42         # posts nothing
+cmd/run-task/review-pr.sh --post https://github.com/bborbe/repo/pull/42  # posts as the review bot
+```
+
+- The App key is read from TeamVault for each run and never stored. TeamVault
+  runs on nuke prod, so the script helps with a stuck queue, not when nuke prod
+  is down; then an admin merge by the repository owner is the way out.
+- It needs `claude`, `gh` (logged in), `go`, `jq`, `teamvault-cli` and a model
+  router on `127.0.0.1:8788` (`CLAUDE_CODE_ROUTER_URL`).
+- Only `bborbe/*` repositories are accepted: outside the pod sandbox the review
+  session can read files of the user who runs it.
+- Repositories, plugins, task files and logs are kept in the caller's cache
+  directory (`REVIEW_STATE_DIR` overrides it); the caller's Claude configuration
+  is not touched.
+
 ## Configuration
 
 Env-driven (Kubernetes) — key variables:
