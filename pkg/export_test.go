@@ -10,6 +10,7 @@ import (
 
 	agentlib "github.com/bborbe/agent"
 	claudelib "github.com/bborbe/agent/claude"
+	"github.com/bborbe/github-pr-review-agent/pkg/githubapimetrics"
 	libtime "github.com/bborbe/time"
 )
 
@@ -57,7 +58,17 @@ func ExtractVerdictForTest(raw string) (VerdictPayloadForTest, error) {
 // pointed at a custom URL (httptest.Server in tests). Production code
 // should use NewGHTokenCheckStep which hardcodes the GitHub URL.
 func NewGHTokenCheckStepWithURLForTest(token, url string) *ghTokenCheckStep {
-	return newGHTokenCheckStep(token, url)
+	return newGHTokenCheckStep(token, url, githubapimetrics.Noop())
+}
+
+// NewGHTokenCheckStepWithURLAndMetricsForTest constructs a ghTokenCheckStep
+// against a custom URL with the given counters, so the transport test can
+// assert the preflight's /rate_limit request is counted.
+func NewGHTokenCheckStepWithURLAndMetricsForTest(
+	token, url string,
+	apiMetrics githubapimetrics.Metrics,
+) *ghTokenCheckStep {
+	return newGHTokenCheckStep(token, url, apiMetrics)
 }
 
 // ReviewRunTextForTest exposes checkoutExecutionStep.reviewRunText so the

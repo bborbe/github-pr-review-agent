@@ -13,6 +13,7 @@ import (
 	"github.com/bborbe/errors"
 	prpkg "github.com/bborbe/github-pr-review-agent/pkg"
 	"github.com/bborbe/github-pr-review-agent/pkg/git"
+	"github.com/bborbe/github-pr-review-agent/pkg/githubapimetrics"
 	"github.com/bborbe/github-pr-review-agent/pkg/githubauth"
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/domain"
@@ -77,6 +78,9 @@ type RunConfig struct {
 	// repositories the operator does not own; review findings are still written
 	// to the task file.
 	SkipPost bool
+	// APIMetrics counts this run's GitHub API calls on the shared
+	// github_api_* counters. Nil disables counting (local CLI runs).
+	APIMetrics githubapimetrics.Metrics
 }
 
 // ResolvePosters returns nil interfaces when cfg.SkipPost is true, otherwise
@@ -86,8 +90,8 @@ func ResolvePosters(cfg RunConfig, botLogin string) (prpkg.PrPoster, prpkg.Revie
 	if cfg.SkipPost {
 		return nil, nil
 	}
-	poster := CreatePrPoster(cfg.GHToken, botLogin, cfg.CurrentDateTime)
-	verifier := CreateReviewVerifier(cfg.GHToken, botLogin, cfg.CurrentDateTime)
+	poster := CreatePrPoster(cfg.GHToken, botLogin, cfg.CurrentDateTime, cfg.APIMetrics)
+	verifier := CreateReviewVerifier(cfg.GHToken, botLogin, cfg.CurrentDateTime, cfg.APIMetrics)
 	return poster, verifier
 }
 
@@ -172,6 +176,7 @@ func RunAgent(ctx context.Context, cfg RunConfig) (*agentlib.Result, error) {
 			cfg.ReviewChunkConfig,
 			cfg.PRStatePollInterval,
 			cfg.Usage,
+			cfg.APIMetrics,
 		)
 	}
 	return agent.Run(ctx, cfg.Phase, cfg.TaskContent, cfg.Deliverer)

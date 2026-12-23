@@ -14,6 +14,7 @@ import (
 
 	agentlib "github.com/bborbe/agent"
 	"github.com/bborbe/errors"
+	"github.com/bborbe/github-pr-review-agent/pkg/githubapimetrics"
 )
 
 // rateLimitURL is the GitHub endpoint used to verify the token. The
@@ -47,18 +48,34 @@ type ghTokenCheckStep struct {
 
 // NewGHTokenCheckStep constructs the preflight step. ghToken is the
 // resolved token from env (passed by main → factory). Empty means the
-// step will fail fast on the first run.
+// step will fail fast on the first run. The preflight is not counted on the
+// github_api_* counters; production callers use NewGHTokenCheckStepWithMetrics.
 func NewGHTokenCheckStep(ghToken string) agentlib.Step {
-	return newGHTokenCheckStep(ghToken, rateLimitURL)
+	return newGHTokenCheckStep(ghToken, rateLimitURL, githubapimetrics.Noop())
+}
+
+// NewGHTokenCheckStepWithMetrics constructs the preflight step with its
+// /rate_limit call counted on the github_api_* counters.
+func NewGHTokenCheckStepWithMetrics(
+	ghToken string,
+	apiMetrics githubapimetrics.Metrics,
+) agentlib.Step {
+	return newGHTokenCheckStep(ghToken, rateLimitURL, apiMetrics)
 }
 
 // newGHTokenCheckStep is the concrete constructor — exposed for tests
 // (export_test.go) so they can inject a custom URL pointing at httptest.
-func newGHTokenCheckStep(ghToken, httpURL string) *ghTokenCheckStep {
+func newGHTokenCheckStep(
+	ghToken, httpURL string,
+	apiMetrics githubapimetrics.Metrics,
+) *ghTokenCheckStep {
 	return &ghTokenCheckStep{
 		token:   ghToken,
 		httpURL: httpURL,
-		client:  &http.Client{Timeout: 10 * time.Second},
+		client: &http.Client{
+			Timeout:   10 * time.Second,
+			Transport: githubapimetrics.OrNoop(apiMetrics).CountingTransport(http.DefaultTransport),
+		},
 	}
 }
 

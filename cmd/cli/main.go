@@ -119,7 +119,7 @@ func runGitHub(
 		resolvedToken,
 		prpkg.DefaultGitHubToken,
 	)
-	ghClient := github.NewGHClient(resolvedToken)
+	ghClient := github.NewGHClient(resolvedToken, github.NewGhExec(nil))
 
 	// Get PR branch names
 	logAlways("fetching PR #%d metadata...", prInfo.Number)

@@ -46,12 +46,14 @@ var _ = Describe("Human-review owner wiring", func() {
 			prpkg.DefaultReviewChunkConfig(),
 			libtime.Duration(0),
 			nil,
+			nil,
 		)
 		return append(phases, factory.CreateOverridePhase(
 			"test-token",
 			nil,
 			"bot",
 			factory.ResolveHumanReviewOwner(env),
+			nil,
 		))
 	}
 

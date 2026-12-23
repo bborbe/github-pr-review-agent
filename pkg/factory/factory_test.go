@@ -20,6 +20,7 @@ import (
 	prpkg "github.com/bborbe/github-pr-review-agent/pkg"
 	"github.com/bborbe/github-pr-review-agent/pkg/factory"
 	"github.com/bborbe/github-pr-review-agent/pkg/git"
+	"github.com/bborbe/github-pr-review-agent/pkg/github"
 	"github.com/bborbe/github-pr-review-agent/pkg/githubauth"
 	libkafkamocks "github.com/bborbe/kafka/mocks"
 	libtime "github.com/bborbe/time"
@@ -278,6 +279,7 @@ var _ = Describe("Factory", func() {
 				prpkg.DefaultReviewChunkConfig(),
 				libtime.Duration(0),
 				nil,
+				nil,
 			)
 			Expect(agent).NotTo(BeNil())
 		})
@@ -300,6 +302,7 @@ var _ = Describe("Factory", func() {
 				libtime.Duration(25*time.Minute),
 				prpkg.DefaultReviewChunkConfig(),
 				libtime.Duration(0),
+				nil,
 				nil,
 			)
 			Expect(agent).NotTo(BeNil())
@@ -426,6 +429,7 @@ var _ = Describe("Factory", func() {
 				prpkg.DefaultReviewChunkConfig(),
 				libtime.Duration(0),
 				nil,
+				nil,
 			)
 			Expect(provider).NotTo(BeNil())
 		})
@@ -456,7 +460,7 @@ var _ = Describe("Factory", func() {
 	Describe("RunConfig.AuthSetup wiring", func() {
 		It("pod path: NewGhAuthSetupGit produces the real impl type", func() {
 			cfg := factory.RunConfig{
-				AuthSetup: githubauth.NewGhAuthSetupGit("fake-token"),
+				AuthSetup: githubauth.NewGhAuthSetupGit("fake-token", github.NewGhExec(nil)),
 			}
 			Expect(cfg.AuthSetup).NotTo(BeNil())
 			Expect(reflect.TypeOf(cfg.AuthSetup).String()).To(Equal("*githubauth.ghAuthSetupGit"))
