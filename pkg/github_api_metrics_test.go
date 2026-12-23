@@ -156,6 +156,32 @@ var _ = Describe("GitHub API counters on the production constructors", func() {
 		).To(Equal(float64(0)))
 	})
 
+	It("counts requests made through the wrapped http.DefaultTransport (the MintIAT path)", func() {
+		// main.go wraps http.DefaultTransport before resolveAuth so
+		// githubapp.MintIAT, which passes http.DefaultTransport to
+		// ghinstallation, is counted on the same counters.
+		http.DefaultTransport = apiMetrics.CountingTransport(http.DefaultTransport)
+		client := &http.Client{} // nil Transport -> http.DefaultTransport
+		req, err := http.NewRequestWithContext(
+			ctx,
+			http.MethodPost,
+			"https://api.github.com/app/installations/1/access_tokens",
+			nil,
+		)
+		Expect(err).NotTo(HaveOccurred())
+		resp, err := client.Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Body.Close()).To(Succeed())
+
+		Expect(
+			apiMetricsCounterValue(registry, "github_api_calls_total", "core", "success"),
+		).To(Equal(float64(1)))
+		// A second wrap of the same DefaultTransport must not double-count.
+		Expect(
+			apiMetrics.CountingTransport(http.DefaultTransport),
+		).To(BeIdenticalTo(http.DefaultTransport))
+	})
+
 	It("counts a /search/issues request as search and a non-GitHub host as nothing", func() {
 		transport := apiMetrics.CountingTransport(stub)
 
