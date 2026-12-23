@@ -155,6 +155,29 @@ var _ = Describe("RepoManager", func() {
 			})
 		})
 
+		Context("commit pushed to a new branch after the bare clone was made", func() {
+			It("creates worktree at that commit", func() {
+				_, err := manager.EnsureBareClone(ctx, origin.URL)
+				Expect(err).To(BeNil())
+
+				runCmd(origin.Path, "git", "checkout", "-b", "later-branch")
+				runCmd(origin.Path, "git", "commit", "--allow-empty", "-m", "Later")
+				out, gitErr := exec.Command("git", "-C", origin.Path, "rev-parse", "HEAD").Output()
+				Expect(gitErr).To(BeNil())
+				laterSHA := strings.TrimSpace(string(out))
+
+				// HEAD of origin is another branch: only then is the new commit
+				// out of reach for a fetch that updates nothing but HEAD.
+				runCmd(origin.Path, "git", "checkout", "feature-branch")
+
+				worktreePath, err := manager.EnsureWorktree(ctx, origin.URL, laterSHA, taskID)
+				Expect(err).To(BeNil())
+				out, gitErr = exec.Command("git", "-C", worktreePath, "rev-parse", "HEAD").Output()
+				Expect(gitErr).To(BeNil())
+				Expect(strings.TrimSpace(string(out))).To(Equal(laterSHA))
+			})
+		})
+
 		Context("invalid taskID", func() {
 			It("returns error before touching disk", func() {
 				_, err := manager.EnsureWorktree(ctx, origin.URL, "feature-branch", "not-a-uuid")

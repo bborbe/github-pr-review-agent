@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 - feat: add `cmd/run-task/review-pr.sh`, which reviews one `bborbe/*` pull request on the local machine without the task queue; it posts nothing unless `--post` is given, reads the App key from TeamVault for each run and leaves the caller's Claude configuration untouched
+- fix: a review of a second pull request in an already cloned repository failed with `invalid reference`, because the fetch into the cached bare clone updated only the default branch
 - fix: `cmd/run-task` panicked with a nil pointer after every finished execution phase because it never set `RunConfig.CurrentDateTime`
 
 ## v0.25.1
