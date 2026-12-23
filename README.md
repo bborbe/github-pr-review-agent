@@ -52,8 +52,9 @@ cmd/run-task/review-pr.sh --post https://github.com/bborbe/repo/pull/42  # posts
   router on `127.0.0.1:8788` (`CLAUDE_CODE_ROUTER_URL`).
 - Only `bborbe/*` repositories are accepted: outside the pod sandbox the review
   session can read files of the user who runs it.
-- Repositories, plugins, task files and logs are kept in
-  `~/.cache/maintainer/pr-reviewer`; `~/.claude` is not touched.
+- Repositories, plugins, task files and logs are kept in the caller's cache
+  directory (`REVIEW_STATE_DIR` overrides it); the caller's Claude configuration
+  is not touched.
 
 ## Configuration
 

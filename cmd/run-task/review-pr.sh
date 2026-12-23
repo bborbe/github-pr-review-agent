@@ -151,7 +151,11 @@ run_phase() {
 	# The key is set in a subshell's environment, not on a command line, so it
 	# does not show up in the process list.
 	(
-		unset "${!ANTHROPIC_@}" "${!CLAUDE_@}"
+		# compgen instead of "${!PREFIX_@}": with set -u, bash 3.2 (macOS) aborts
+		# on that expansion when no variable matches.
+		for name in $(compgen -v ANTHROPIC_) $(compgen -v CLAUDE_); do
+			unset "$name"
+		done
 		export PEM_KEY=$pem_key
 		export HOME=$review_home GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LANG=en_US.UTF-8
 		export APP_ID=$app_id INSTALLATION_ID=$installation_id
