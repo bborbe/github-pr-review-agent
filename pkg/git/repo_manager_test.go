@@ -162,6 +162,7 @@ var _ = Describe("RepoManager", func() {
 
 				runCmd(origin.Path, "git", "checkout", "-b", "later-branch")
 				runCmd(origin.Path, "git", "commit", "--allow-empty", "-m", "Later")
+				// #nosec G204 -- path of the test repository
 				out, gitErr := exec.Command("git", "-C", origin.Path, "rev-parse", "HEAD").Output()
 				Expect(gitErr).To(BeNil())
 				laterSHA := strings.TrimSpace(string(out))
