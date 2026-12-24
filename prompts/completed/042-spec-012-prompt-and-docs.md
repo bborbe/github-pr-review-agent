@@ -1,8 +1,13 @@
 ---
-status: approved
+status: completed
 spec: [012-task-file-lock-check]
+summary: Added the lock-check prompt sentence (single and chunk), documented the lock check contract across docs/README, confirmed the CHANGELOG entry, and added Ginkgo coverage.
+execution_id: 5a73eef5-b288-54d3-94c2-c445c69293d3-exec-042-spec-012-prompt-and-docs
+dark-factory-version: dev
 created: "2026-12-24T00:20:00Z"
 queued: "2026-12-24T08:53:16Z"
+started: "2026-12-24T09:27:38Z"
+completed: "2026-12-24T09:32:08Z"
 ---
 
 # Name the lock check in the review prompt and document it

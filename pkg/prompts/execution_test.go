@@ -599,3 +599,106 @@ var _ = Describe("BuildChunkExecutionInstructions", func() {
 		Expect(workflow).NotTo(ContainSubstring("`rm -rf`"))
 	})
 })
+
+var _ = Describe("Lock check footer", func() {
+	var (
+		ctx    context.Context
+		tmpDir string
+		cmdDir string
+	)
+
+	const lockTestPlugin = "---\ndescription: Test plugin\n---\n# PR Review\n\nProcedure body line 1.\n"
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		var err error
+		tmpDir, err = os.MkdirTemp("", "prompts-lock-test-*")
+		Expect(err).NotTo(HaveOccurred())
+
+		cmdDir = filepath.Join(tmpDir, "plugins", "marketplaces", "coding", "commands")
+		Expect(os.MkdirAll(cmdDir, 0750)).To(Succeed())
+		Expect(
+			os.WriteFile(filepath.Join(cmdDir, "pr-review.md"), []byte(lockTestPlugin), 0600),
+		).To(Succeed())
+	})
+
+	AfterEach(func() {
+		Expect(os.RemoveAll(tmpDir)).To(Succeed())
+	})
+
+	It("names the host lock check in the single-run prompt", func() {
+		instructions, err := prompts.BuildExecutionInstructions(
+			ctx,
+			claudelib.ClaudeConfigDir(tmpDir),
+			"standard",
+			"main",
+			true,
+			sampleFindings,
+			"",
+			libtime.Duration(25*time.Minute),
+		)
+		Expect(err).NotTo(HaveOccurred())
+
+		workflow := instructions[0].Content
+		Expect(
+			workflow,
+		).To(ContainSubstring("verifies the task's lock right before the review is posted"))
+		Expect(workflow).To(ContainSubstring("the review is not posted and the loss is reported"))
+	})
+
+	It("names the host lock check in the chunk prompt", func() {
+		instructions, err := prompts.BuildChunkExecutionInstructions(
+			ctx,
+			claudelib.ClaudeConfigDir(tmpDir),
+			"standard",
+			"main",
+			1,
+			2,
+			[]string{"pkg/a.go"},
+			sampleFindings,
+			libtime.Duration(25*time.Minute),
+			1,
+		)
+		Expect(err).NotTo(HaveOccurred())
+
+		workflow := instructions[0].Content
+		Expect(
+			workflow,
+		).To(ContainSubstring("verifies the task's lock right before the review is posted"))
+		Expect(workflow).To(ContainSubstring("the review is not posted and the loss is reported"))
+	})
+
+	It("never embeds the LOCK_CHECK_SECRET value in the assembled prompt", func() {
+		const secret = "distinctive-lock-check-secret-value"
+		Expect(os.Setenv("LOCK_CHECK_SECRET", secret)).To(Succeed())
+		defer func() { _ = os.Unsetenv("LOCK_CHECK_SECRET") }()
+
+		single, err := prompts.BuildExecutionInstructions(
+			ctx,
+			claudelib.ClaudeConfigDir(tmpDir),
+			"standard",
+			"main",
+			true,
+			sampleFindings,
+			"",
+			libtime.Duration(25*time.Minute),
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(single[0].Content).NotTo(ContainSubstring(secret))
+
+		chunk, err := prompts.BuildChunkExecutionInstructions(
+			ctx,
+			claudelib.ClaudeConfigDir(tmpDir),
+			"standard",
+			"main",
+			1,
+			2,
+			[]string{"pkg/a.go"},
+			sampleFindings,
+			libtime.Duration(25*time.Minute),
+			1,
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(chunk[0].Content).NotTo(ContainSubstring(secret))
+	})
+})

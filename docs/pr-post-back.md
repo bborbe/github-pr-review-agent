@@ -43,6 +43,8 @@ postAndRoute
   │
   ├─ PrPoster.Post(ctx, PostRequest{...})
   │     │
+  │     ├─ task-file lock check (when LOCK_CHECK_URL/LOCK_ID/LOCK_CHECK_SECRET set)
+  │     │     → not this run's lock: no PR write of any kind, loss reported
   │     ├─ bot identity self-check (GET /user == BOT_GITHUB_LOGIN)
   │     ├─ autoApprove config read (.maintainer.yaml in worktree) — no gating (spec 060)
   │     ├─ POST /repos/{owner}/{repo}/pulls/{n}/reviews
@@ -57,6 +59,30 @@ postAndRoute
 ```
 
 Note: The planning phase has a separate LGTM posting path via `PrPoster.PostLGTM` for the empty-concerns route. This path bypasses the worktree checkout and posts directly from the planning phase. Failure routes to `human_review` in the same way as the execution posting path.
+
+## Lock Check
+
+Before any pull-request write, the poster checks that the task-file lock still belongs to this run. The check is a host call wrapped as a decorator around the concrete poster, so it gates every `PrPoster` method — `Post`, `PostLGTM`, `PostOverrideApprove`, `PostFailureMarker` and `DismissCurrentReview`.
+
+**Environment contract.** Three variables configure the check, set on the Job by the executor:
+
+- `LOCK_CHECK_URL` — the vault-api check URL for this task (`GET <LOCK_CHECK_URL>`).
+- `LOCK_ID` — the lock id this run holds.
+- `LOCK_CHECK_SECRET` — the vault-api gateway secret.
+
+When **none** of the three is set the check is disabled and every post behaves exactly as today. When **any one** is set all three are required: a missing or empty variable fails closed as `lock_check_config` (no post, loss reported).
+
+**Holder-side margin.** The check passes only when the fetched lock's `lock_id` equals `LOCK_ID` and its `lock_valid_until` parses as RFC3339 and satisfies `lock_valid_until > now + 120 s` (the 2 minutes skew margin) on the agent's own clock. Any other answer fails closed:
+
+- a different or empty `lock_id` → `lock_id_mismatch`;
+- an expired or unparseable `lock_valid_until` → `lock_expired`;
+- a non-200 status, timeout, transport error or unparseable body → a check error (`lock_check_error`).
+
+**Check-error retry.** A check error is not a clear answer. The check repeats with growing distance — delays of 10, 20, 40, 80, 160, 240 s (then 240 s each), with no attempt starting after 10 minutes (600 s) from the first failed check — and the first clear answer decides. Retries are bounded by the last known `lock_valid_until` minus 120 s and by the job's own deadline (the earlier of the post step's context deadline and the run's start + `REVIEW_MAX_DURATION`); when either bound leaves no room, the check gives up as `lock_check_error`. Only the retries being exhausted or stopped by a bound without a clear answer is reported as a check error.
+
+**"Not mine" outcome.** When the lock is not this run's (including a check error or a configuration error), the host posts nothing to the pull request — not the review, not a failure marker, not a dismissal comment. The finished review text stays byte-identical in the task file's `## Review` section. The loss is reported through the existing failed-post path: a `## Diagnostics` entry naming `lock_check` and the reason, the log line `lock-check: lost task=<id> reason=<token>` (or `lock-check: failed task=<id> reason=<token>` for a check or configuration error), and the run's result message (`posting failed: lock_check_lost: <reason>`). The run routes `Done` + `human_review`.
+
+**Secret handling.** `LOCK_CHECK_SECRET` is used only as the `X-Gateway-Secret` header of the check request (with the `X-Gateway-Initator: github-pr-review-agent` header). It never appears in a model prompt, a log line, a `## Diagnostics` block, an error message, the task file or the Claude subprocess environment.
 
 ## Diagnostic Block Format
 
@@ -116,6 +142,8 @@ The `not-a-failure` class covers expected non-error states: 422 Unprocessable En
 
 A run that ends without posting a verdict leaves a best-effort `COMMENT` failure marker on the PR so the block is visible to the operator instead of being invisible on GitHub. The marker carries no verdict and never changes the run's routing.
 
+**Lock-lost exception.** A run whose lock check failed posts no failure marker of any kind. `PostFailureMarker` is itself a pull-request write gated by the same lock-check decorator (see [§ Lock Check](#lock-check)); a worker that no longer holds the lock must not write anything to the PR, so the loss is reported only through `## Diagnostics`, the log line and the result message.
+
 **Triggers — every phase's terminal routings that end without a posted verdict:**
 
 - `run_outcome: post_failed` — the verdict review was attempted and the POST failed (execution phase).
@@ -163,6 +191,8 @@ After spec 034, every PR that reaches the planning phase produces at least one v
 **Known gap — the chunked path.** `runChunkedReview` hands `postAndRoute` a body from `MergeChunkReviews`, which always appends a synthesized verdict block (`pkg/chunk.go`). A chunk whose output is empty or a bare tool-error marker therefore merges to `{"verdict":"request-changes",…}` with an empty chunk section, `ParseVerdict` finds that block, and the review posts — so the false-`CHANGES_REQUESTED` symptom persists for any run that engages chunking. Unchanged by this carve-out and tracked as a follow-up.
 
 This is not the silent skip the invariant forbids: the skip is recorded in `## Diagnostics` as `outcome: skipped` / `failure_reason: no_review_produced`, and the task lands in `human_review` so the operator sees it. The no-review skip posts no verdict review, but it does post a best-effort failure-marker `COMMENT` naming the run (see [§ Failure Marker](#failure-marker)), so the block is also visible on the PR itself. The marker carries no verdict and does not touch `mapVerdictAndSummary` (spec 060).
+
+**Carve-out — a lock-lost run posts no failure marker.** A run whose lock check failed (not this run's lock, a check error or a configuration error) posts nothing at all to the pull request, including the failure marker. The lock check gates `PostFailureMarker` like every other poster method; the finished `## Review` stays in the task file and the loss is reported through `## Diagnostics`, the log line and the result message (see [§ Lock Check](#lock-check)).
 
 **Empty-concerns path (LGTM):** When the planning phase's `## Plan` JSON has `concerns: []` (no concerns flagged), the agent POSTs a `COMMENT` review with body `Reviewed by <BotLogin> — no concerns flagged.` via `PrPoster.PostLGTM`. The `## Verdict` section is written to the vault after the POST succeeds, naming the review id and `COMMENT` event. The task advances to `phase: done`.
 
@@ -215,6 +245,7 @@ reason: <meta-verdict reason>
 | File | Purpose |
 |---|---|
 | `pkg/poster_types.go` | `PrPoster` interface, `PostRequest`, `PostResult`, `ErrorClass` |
+| `pkg/lock_check.go` | Task-file lock check client and `PrPoster` decorator gating every post |
 | `pkg/githubposter/poster.go` | Concrete HTTP implementation of `PrPoster` |
 | `pkg/githubposter/verifier.go` | verify-after-POST logic |
 | `pkg/githubposter/retry.go` | One-retry transient error policy |
