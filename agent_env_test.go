@@ -27,4 +27,12 @@ var _ = Describe("agentEnv", func() {
 		env := (&application{}).agentEnv("")
 		Expect(env).NotTo(HaveKey("HUMAN_REVIEW_OWNER"))
 	})
+
+	It("omits the Lock check secret from the subprocess env", func() {
+		env := (&application{LockCheckSecret: "lock-secret-value"}).agentEnv("")
+		Expect(env).NotTo(HaveKey("LOCK_CHECK_SECRET"))
+		for _, value := range env {
+			Expect(value).NotTo(Equal("lock-secret-value"))
+		}
+	})
 })

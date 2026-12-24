@@ -124,7 +124,7 @@ var _ = Describe("GitHub API counters on the production constructors", func() {
 
 	It("wires the counting transport into the poster, verifier and preflight clients", func() {
 		now := libtime.NewCurrentDateTime()
-		poster := factory.CreatePrPoster("tok", "bot", now, apiMetrics)
+		poster := factory.CreatePrPoster("tok", "bot", now, apiMetrics, pkg.LockCheckConfig{})
 		verifier := factory.CreateReviewVerifier("tok", "bot", now, apiMetrics)
 		step := pkg.NewGHTokenCheckStepWithURLAndMetricsForTest(
 			"tok",

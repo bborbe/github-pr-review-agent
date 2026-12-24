@@ -333,6 +333,14 @@ const timeBudgetFooter = "---\n\n" +
 	"detail prose; pick the disposition that is true. Never silently drop a concern " +
 	"because investigation ended.\n\n"
 
+// lockCheckFooter is appended to the assembled execution instructions after the
+// time-budget footer. It names the host's task-file lock check as the last step
+// before the review is posted — the check is a host call, never a model action,
+// and the prompt carries none of the check's environment variable values.
+const lockCheckFooter = "---\n\n" +
+	"The host verifies the task's lock right before the review is posted. If the lock is no " +
+	"longer this run's, the review is not posted and the loss is reported.\n"
+
 // BuildExecutionInstructions assembles the execution-phase prompt by reading
 // the /coding:pr-review plugin file at runtime, stripping its YAML frontmatter,
 // prepending a pre-filled-arguments header, and appending a verdict-translation
@@ -519,8 +527,8 @@ func renderSharedWorktreeNotice(concurrency int) string {
 // prompts: it validates the two required arguments, reads the plugin file,
 // strips its frontmatter, and concatenates
 // header + scopePreamble + steer + procedure + verdict footer + time-budget
-// footer. scopePreamble is empty on the unscoped path and the chunk-scope
-// preamble on the chunked path.
+// footer + lock-check footer. scopePreamble is empty on the unscoped path and
+// the chunk-scope preamble on the chunked path.
 func assembleExecutionInstructions(
 	ctx context.Context,
 	claudeConfigDir claudelib.ClaudeConfigDir,
@@ -555,7 +563,7 @@ func assembleExecutionInstructions(
 	}
 	header := fmt.Sprintf(prefilledArgsHeaderTemplate, baseRef, reviewMode, securityLabel)
 	assembled := header + scopePreamble + steer + securitySteer + stripFrontmatter(string(raw)) +
-		verdictTranslationFooter + fmt.Sprintf(timeBudgetFooter, maxDuration)
+		verdictTranslationFooter + fmt.Sprintf(timeBudgetFooter, maxDuration) + lockCheckFooter
 	return claudelib.Instructions{
 		{Name: "workflow", Content: assembled},
 		{Name: "output-format", Content: executionOutputFormat},

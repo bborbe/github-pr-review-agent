@@ -187,6 +187,9 @@ func (a *application) createRunConfig(
 	repoAllowlist []string,
 	chunkConfig prpkg.ReviewChunkConfig,
 ) factory.RunConfig {
+	// LockCheck is intentionally left unset: the local CLI leaves the lock check
+	// disabled (zero config → NewLockCheckingPoster returns the concrete poster
+	// unchanged).
 	return factory.RunConfig{
 		ClaudeConfigDir:             a.ClaudeConfigDir,
 		AgentDir:                    a.AgentDir,

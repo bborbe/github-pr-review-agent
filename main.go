@@ -47,6 +47,23 @@ const agentName = "pr-reviewer-agent"
 // records as deadline_exceeded on a review that actually posted.
 const pushTimeout = 10 * time.Second
 
+// lockCheckTimeout bounds one vault-api lock check request (above vault-api's
+// 10 s check timeout).
+const lockCheckTimeout = 15 * time.Second
+
+// waitForLockCheckRetry blocks for d or until ctx is done. Production passes
+// this to LockCheckConfig.Wait; tests inject a fake.
+func waitForLockCheckRetry(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return errors.Wrap(ctx, ctx.Err(), "wait for lock check retry")
+	case <-timer.C:
+		return nil
+	}
+}
+
 func main() {
 	app := &application{}
 	os.Exit(service.Main(context.Background(), app, &app.SentryDSN, &app.SentryProxy))
@@ -106,6 +123,13 @@ type application struct {
 	// Kafka delivery (optional — only active when TASK_ID is set)
 	KafkaBrokers libkafka.Brokers        `required:"false" arg:"kafka-brokers" env:"KAFKA_BROKERS" usage:"Comma separated list of Kafka brokers"`
 	TaskID       agentlib.TaskIdentifier `required:"false" arg:"task-id"       env:"TASK_ID"       usage:"Agent task identifier for publishing results back to task controller"`
+
+	// Task-file lock check. All three unset disables the check; with any one set
+	// all three are required and a missing one fails closed. The secret is used
+	// only as the X-Gateway-Secret header and never enters a log or the model env.
+	LockCheckURL    string `required:"false" arg:"lock-check-url"    env:"LOCK_CHECK_URL"    usage:"vault-api lock check URL for this task; empty disables the check"`
+	LockID          string `required:"false" arg:"lock-id"           env:"LOCK_ID"           usage:"lock id this Job holds; required when the check URL is set"`
+	LockCheckSecret string `required:"false" arg:"lock-check-secret" env:"LOCK_CHECK_SECRET" usage:"vault-api gateway secret for the lock check; never logged or passed to the model" display:"length"`
 
 	// GitHub App authentication. The pod mints an installation access token at startup
 	// and forwards it to the agent subprocess (gh CLI, git credential helper, repo manager,
@@ -232,7 +256,28 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 	}
 	defer cleanup()
 
-	agent, err := a.dispatchAgent(ctx, repoAllowlist, resolvedToken, jobMetrics, apiMetrics)
+	currentDateTime := libtime.NewCurrentDateTime()
+	lockCheck := prpkg.LockCheckConfig{
+		URL:     a.LockCheckURL,
+		LockID:  a.LockID,
+		Secret:  a.LockCheckSecret,
+		TaskID:  string(a.TaskID),
+		Timeout: libtime.Duration(lockCheckTimeout),
+		Now:     currentDateTime,
+		Wait:    waitForLockCheckRetry,
+		JobDeadline: func() time.Time {
+			return start.Add(a.MaxReviewDuration.Duration())
+		},
+	}
+	agent, err := a.dispatchAgent(
+		ctx,
+		repoAllowlist,
+		resolvedToken,
+		jobMetrics,
+		apiMetrics,
+		currentDateTime,
+		lockCheck,
+	)
 	if err != nil {
 		jobMetrics.RecordRun(agentlib.AgentStatusFailed)
 		jobMetrics.RecordDuration(time.Since(start))
@@ -264,8 +309,9 @@ func (a *application) Run(ctx context.Context, _ libsentry.Client) error {
 		TaskContent:     a.TaskContent,
 		Deliverer:       deliverer,
 		Agent:           agent,
-		CurrentDateTime: libtime.NewCurrentDateTime(),
+		CurrentDateTime: currentDateTime,
 		APIMetrics:      apiMetrics,
+		LockCheck:       lockCheck,
 	})
 	if err != nil {
 		jobMetrics.RecordRun(agentlib.AgentStatusFailed)
@@ -331,6 +377,8 @@ func (a *application) dispatchAgent(
 	resolvedToken string,
 	jobMetrics libmetrics.JobMetrics,
 	apiMetrics githubapimetrics.Metrics,
+	currentDateTime libtime.CurrentDateTimeGetter,
+	lockCheck prpkg.LockCheckConfig,
 ) (*agentlib.Agent, error) {
 	env := a.agentEnv(resolvedToken)
 	repoManager := git.NewRepoManager(git.WorkdirConfig{
@@ -365,7 +413,7 @@ func (a *application) dispatchAgent(
 		repoManager,
 		a.ReviewMode,
 		repoAllowlist,
-		libtime.NewCurrentDateTime(),
+		currentDateTime,
 		a.MaxReviewDuration,
 		prpkg.ReviewChunkConfig{
 			EngageAdditions: a.ReviewChunkEngageAdditions,
@@ -376,6 +424,7 @@ func (a *application) dispatchAgent(
 		a.PRStatePollInterval,
 		jobMetrics,
 		apiMetrics,
+		lockCheck,
 	)
 	agent, err := provider.Get(ctx, agentlib.TaskType(a.TaskType))
 	if err != nil {

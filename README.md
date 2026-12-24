@@ -73,6 +73,15 @@ Env-driven (Kubernetes) — key variables:
 | `REVIEW_CHUNK_MAX_FILES` | Maximum changed files per review chunk (default `15`, must be ≥ 1) |
 | `REVIEW_CHUNK_CONCURRENCY` | Maximum number of chunk reviews running at once (default `3`, must be ≥ 1); lower it when the model router queues |
 | `BITBUCKET_TOKEN` | Bitbucket Server bearer token (Bitbucket PRs only) |
+| `LOCK_CHECK_URL` | Vault-api task-file lock check URL for this task; the check is disabled when none of `LOCK_CHECK_URL`, `LOCK_ID`, `LOCK_CHECK_SECRET` is set |
+| `LOCK_ID` | Lock id this run holds (required when the lock check is enabled) |
+| `LOCK_CHECK_SECRET` | Vault-api gateway secret sent only in the `X-Gateway-Secret` header; never logged or passed to the model |
+
+The task-file lock check is disabled when none of `LOCK_CHECK_URL`, `LOCK_ID`
+and `LOCK_CHECK_SECRET` is set. When any one is set all three are required and
+the check fails closed: the host verifies the lock right before every
+pull-request post and posts nothing when the lock is no longer this run's. See
+[`docs/pr-post-back.md`](docs/pr-post-back.md) § Lock Check.
 
 The target repo's `.maintainer.yaml` (`prReviewer.autoApprove`) is read from
 the PR head, but the posted event is decided by the verdict alone (spec 060) —
