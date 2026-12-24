@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.27.0
 
 - feat: gate every pull-request post behind a host-side task-file lock check (`LOCK_CHECK_URL`, `LOCK_ID`, `LOCK_CHECK_SECRET`); with none set the check is disabled, with any set it fails closed, retrying check errors for up to 10 minutes while the lock validity and job deadline allow, and never logging or forwarding the secret
 
