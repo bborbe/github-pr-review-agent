@@ -81,6 +81,9 @@ type RunConfig struct {
 	// APIMetrics counts this run's GitHub API calls on the shared
 	// github_api_* counters. Nil disables counting (local CLI runs).
 	APIMetrics githubapimetrics.Metrics
+	// LockCheck configures the task-file lock check decorator around the
+	// PrPoster. A zero config disables the check.
+	LockCheck prpkg.LockCheckConfig
 }
 
 // ResolvePosters returns nil interfaces when cfg.SkipPost is true, otherwise
@@ -90,7 +93,13 @@ func ResolvePosters(cfg RunConfig, botLogin string) (prpkg.PrPoster, prpkg.Revie
 	if cfg.SkipPost {
 		return nil, nil
 	}
-	poster := CreatePrPoster(cfg.GHToken, botLogin, cfg.CurrentDateTime, cfg.APIMetrics)
+	poster := CreatePrPoster(
+		cfg.GHToken,
+		botLogin,
+		cfg.CurrentDateTime,
+		cfg.APIMetrics,
+		cfg.LockCheck,
+	)
 	verifier := CreateReviewVerifier(cfg.GHToken, botLogin, cfg.CurrentDateTime, cfg.APIMetrics)
 	return poster, verifier
 }

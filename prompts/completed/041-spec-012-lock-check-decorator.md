@@ -1,8 +1,13 @@
 ---
-status: approved
+status: completed
 spec: [012-task-file-lock-check]
+summary: Implemented the host-side task-file lock check decorator gating every PrPoster method, wired it through the factory and main env fields without leaking the secret, and added full Ginkgo tests with a CHANGELOG entry.
+execution_id: 5a73eef5-b288-54d3-94c2-c445c69293d3-exec-041-spec-012-lock-check-decorator
+dark-factory-version: dev
 created: "2026-12-24T00:20:00Z"
 queued: "2026-12-24T08:53:04Z"
+started: "2026-12-24T09:11:37Z"
+completed: "2026-12-24T09:27:36Z"
 ---
 
 # Check the task lock before every pull-request post

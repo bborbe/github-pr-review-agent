@@ -1,4 +1,5 @@
 ---
+task: 5a73eef5-b288-54d3-94c2-c445c69293d3
 status: prompted
 approved: "2026-12-23T23:06:52Z"
 generating: "2026-12-24T08:53:30Z"

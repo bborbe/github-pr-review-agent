@@ -29,14 +29,21 @@ var _ = Describe("review-pr.sh", func() {
 
 	stub := func(name, body string) {
 		path := filepath.Join(stubDir, name)
-		Expect(os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700)).To(Succeed()) // #nosec G306 -- test stub must be executable
+		Expect(
+			os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700),
+		).To(Succeed())
+		// #nosec G306 -- test stub must be executable
 	}
 	pullRequest := func(state, isDraft string) {
 		stub("gh", `echo '{"state":"`+state+`","isDraft":`+isDraft+
 			`,"title":"fix: a \"quoted\" title","headRefOid":"0123456789abcdef","baseRefName":"master"}'`)
 	}
 	run := func(args ...string) *gexec.Session {
-		cmd := exec.Command("bash", append([]string{"./review-pr.sh"}, args...)...) // #nosec G204 -- fixed script, test arguments
+		cmd := exec.Command(
+			"bash",
+			append(
+				[]string{"./review-pr.sh"},
+				args...)...) // #nosec G204 -- fixed script, test arguments
 		cmd.Env = []string{
 			"PATH=" + stubDir + ":" + os.Getenv("PATH"),
 			"HOME=" + stateDir,
@@ -123,7 +130,9 @@ chmod 700 "$4"`)
 			Expect(session.ExitCode()).To(Equal(0))
 			Expect(session.Out).To(gbytes.Say("result: status=completed phase=done"))
 
-			content, err := os.ReadFile(filepath.Join(stateDir, "run-env")) // #nosec G304 -- test temp dir
+			content, err := os.ReadFile(
+				filepath.Join(stateDir, "run-env"),
+			) // #nosec G304 -- test temp dir
 			Expect(err).NotTo(HaveOccurred())
 			env := strings.Split(string(content), "\n")
 			Expect(env).To(ContainElement("SKIP_POST=" + skipPost))
@@ -139,7 +148,9 @@ chmod 700 "$4"`)
 
 	It("writes the pull request into the task file", func() {
 		Expect(run(reviewURL).ExitCode()).To(Equal(0))
-		files, err := filepath.Glob(filepath.Join(stateDir, "tasks", "bborbe-repo-42-01234567-*.md"))
+		files, err := filepath.Glob(
+			filepath.Join(stateDir, "tasks", "bborbe-repo-42-01234567-*.md"),
+		)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(files).To(HaveLen(1))
 		content, err := os.ReadFile(files[0])

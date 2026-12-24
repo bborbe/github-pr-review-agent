@@ -186,22 +186,29 @@ func CreateFileResultDeliverer(filePath string) agentlib.ResultDeliverer {
 	)
 }
 
-// CreatePrPoster wires a PrPoster backed by a scoped http.Client.
+// CreatePrPoster wires a PrPoster backed by a scoped http.Client and wraps it
+// with the task-file lock check decorator. With a zero LockCheckConfig the
+// decorator returns the concrete poster unchanged.
 // token is the bot PAT (GH_TOKEN env); botLogin is the bot GitHub login
 // (BOT_GITHUB_LOGIN env, default "ben-s-pull-request-reviewer[bot]" if empty). Pure plumbing; no logic.
 func CreatePrPoster(
 	token, botLogin string,
 	currentDateTime libtime.CurrentDateTimeGetter,
 	apiMetrics githubapimetrics.Metrics,
+	lockCheck prpkg.LockCheckConfig,
 ) prpkg.PrPoster {
-	return githubposter.NewPrPoster(
-		&http.Client{
-			Timeout:   15 * time.Second,
-			Transport: githubapimetrics.OrNoop(apiMetrics).CountingTransport(http.DefaultTransport),
-		},
-		token,
-		botLogin,
-		currentDateTime,
+	return prpkg.NewLockCheckingPoster(
+		githubposter.NewPrPoster(
+			&http.Client{
+				Timeout: 15 * time.Second,
+				Transport: githubapimetrics.OrNoop(apiMetrics).
+					CountingTransport(http.DefaultTransport),
+			},
+			token,
+			botLogin,
+			currentDateTime,
+		),
+		lockCheck,
 	)
 }
 
@@ -384,9 +391,10 @@ func CreateAgentProvider(
 	prStatePollInterval libtime.Duration,
 	usage libmetrics.JobMetrics,
 	apiMetrics githubapimetrics.Metrics,
+	lockCheck prpkg.LockCheckConfig,
 ) agentlib.AgentProvider {
 	botLogin := ResolveBotLogin(env)
-	poster := CreatePrPoster(ghToken, botLogin, currentDateTime, apiMetrics)
+	poster := CreatePrPoster(ghToken, botLogin, currentDateTime, apiMetrics, lockCheck)
 	verifier := CreateReviewVerifier(ghToken, botLogin, currentDateTime, apiMetrics)
 	domainAgent := CreateAgent(
 		claudeConfigDir,

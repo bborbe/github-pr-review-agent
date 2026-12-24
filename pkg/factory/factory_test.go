@@ -430,6 +430,7 @@ var _ = Describe("Factory", func() {
 				libtime.Duration(0),
 				nil,
 				nil,
+				prpkg.LockCheckConfig{},
 			)
 			Expect(provider).NotTo(BeNil())
 		})

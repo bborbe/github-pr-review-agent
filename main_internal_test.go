@@ -59,6 +59,42 @@ var _ = Describe("review max duration resolution", func() {
 	})
 })
 
+// White-box (package main) specs for the LOCK_CHECK_* argument/v2 resolution
+// on the real application struct.
+var _ = Describe("Lock check env resolution", func() {
+	var ctx context.Context
+
+	BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	It("leaves the three Lock check fields empty when unset", func() {
+		defaults, err := libargument.DefaultValues(ctx, &application{})
+		Expect(err).NotTo(HaveOccurred())
+		app := &application{}
+		Expect(libargument.Fill(ctx, app, defaults)).To(Succeed())
+		Expect(app.LockCheckURL).To(BeEmpty())
+		Expect(app.LockID).To(BeEmpty())
+		Expect(app.LockCheckSecret).To(BeEmpty())
+	})
+
+	It(
+		"resolves LOCK_CHECK_URL, LOCK_ID and LOCK_CHECK_SECRET onto the application fields",
+		func() {
+			app := &application{}
+			err := libargument.ParseEnv(ctx, app, []string{
+				"LOCK_CHECK_URL=https://vault.example/api/v1/tasks/t/lock",
+				"LOCK_ID=lock-123",
+				"LOCK_CHECK_SECRET=secret-value",
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(app.LockCheckURL).To(Equal("https://vault.example/api/v1/tasks/t/lock"))
+			Expect(app.LockID).To(Equal("lock-123"))
+			Expect(app.LockCheckSecret).To(Equal("secret-value"))
+		},
+	)
+})
+
 // White-box (package main) specs for the REVIEW_CHUNK_* argument/v2 resolution
 // on the real application struct — the struct-tag → typed-field boundary. They
 // assert the default:"..." tags themselves, not DefaultReviewChunkConfig.
