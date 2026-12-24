@@ -1,7 +1,8 @@
 ---
-spec: ["012-task-file-lock-check"]
-status: draft
+status: approved
+spec: [012-task-file-lock-check]
 created: "2026-12-24T00:20:00Z"
+queued: "2026-12-24T08:53:16Z"
 ---
 
 # Name the lock check in the review prompt and document it

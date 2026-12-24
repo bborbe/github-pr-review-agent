@@ -1,6 +1,8 @@
 ---
-status: approved
+status: prompted
 approved: "2026-12-23T23:06:52Z"
+generating: "2026-12-24T08:53:30Z"
+prompted: "2026-12-24T08:53:30Z"
 branch: dark-factory/task-file-lock-check
 ---
 

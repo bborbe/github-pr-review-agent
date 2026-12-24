@@ -1,7 +1,8 @@
 ---
-spec: ["012-task-file-lock-check"]
-status: draft
+status: approved
+spec: [012-task-file-lock-check]
 created: "2026-12-24T00:20:00Z"
+queued: "2026-12-24T08:53:04Z"
 ---
 
 # Check the task lock before every pull-request post
