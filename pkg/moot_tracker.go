@@ -10,7 +10,7 @@ import (
 	"sync"
 
 	agentlib "github.com/bborbe/agent"
-	"github.com/bborbe/vault-cli/pkg/domain"
+	"github.com/bborbe/vault/pkg/domain"
 	"github.com/golang/glog"
 )
 

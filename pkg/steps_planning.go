@@ -15,7 +15,7 @@ import (
 	claudelib "github.com/bborbe/agent/claude"
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
-	domain "github.com/bborbe/vault-cli/pkg/domain"
+	domain "github.com/bborbe/vault/pkg/domain"
 	"github.com/golang/glog"
 )
 
