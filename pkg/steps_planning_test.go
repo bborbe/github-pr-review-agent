@@ -15,7 +15,7 @@ import (
 	"github.com/bborbe/github-pr-review-agent/mocks"
 	pkg "github.com/bborbe/github-pr-review-agent/pkg"
 	libtime "github.com/bborbe/time"
-	domain "github.com/bborbe/vault-cli/pkg/domain"
+	domain "github.com/bborbe/vault/pkg/domain"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
