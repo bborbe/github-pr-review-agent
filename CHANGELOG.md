@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.29.0
 
 - fix: exclude the paths the repo's `.reviewignore` at the PR base branch matches from the chunked review inventory, so a vendored dependency bump is no longer split into dozens of chunks that exhaust the soft budget; a path the PR deletes is never excluded, so a deleted vendor tree is still reported. Reverses spec 007's watcher-side-only `.reviewignore` rule.
 
