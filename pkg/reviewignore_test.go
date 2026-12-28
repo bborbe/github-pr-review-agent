@@ -58,5 +58,19 @@ var _ = Describe("NewReviewIgnoreMatcher", func() {
 			false,
 			true,
 		),
+		Entry(
+			"a negation re-includes a file under a non-excluded parent",
+			"*.log\n!keep.log\n",
+			"keep.log",
+			false,
+			false,
+		),
+		Entry(
+			"a trailing-space pattern still matches",
+			"vendor/   \n",
+			"vendor/x.go",
+			true,
+			false,
+		),
 	)
 })

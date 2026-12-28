@@ -245,29 +245,33 @@ func (r *funnelRunner) changedFileInventory(
 		seen[f] = struct{}{}
 	}
 
-	renamedSources, renameErr := r.reviewIgnoreRenameSources(
-		ctx,
-		worktreePath,
-		resolvedBase,
-		matcher,
-	)
-	if renameErr != nil {
-		return nil, "could not compute renamed files for base_ref " +
-			resolvedBase + ": " + renameErr.Error()
-	}
-	for _, old := range renamedSources {
-		if _, ok := seen[old]; ok {
-			continue
+	if !matcher.Empty() {
+		renamedSources, renameErr := r.reviewIgnoreRenameSources(
+			ctx,
+			worktreePath,
+			resolvedBase,
+			matcher,
+		)
+		if renameErr != nil {
+			return nil, "could not compute renamed files for base_ref " +
+				resolvedBase + ": " + renameErr.Error()
 		}
-		inventory = append(inventory, ChangedFile{Path: old, Additions: additions[old]})
+		for _, old := range renamedSources {
+			if _, ok := seen[old]; ok {
+				continue
+			}
+			inventory = append(inventory, ChangedFile{Path: old, Additions: additions[old]})
+		}
 	}
 	return inventory, ""
 }
 
-// reviewIgnoreRenameSources returns the old paths of renames whose destination
-// the matcher excludes. A rename into an ignored path deletes the old path —
-// `git diff --name-only` lists only the destination — so the old path is added
-// back to the inventory and the deletion is still reviewed.
+// reviewIgnoreRenameSources returns the old paths of renames the matcher
+// touches on either side. `git diff --name-only` lists only the destination of
+// a rename, so the old path — a deleted path — is missing from the changed-file
+// list: it is added back when the old path is ignored (a deleted ignored path
+// stays in the inventory) or the destination is ignored (a rename into an
+// ignored path deletes the old path).
 func (r *funnelRunner) reviewIgnoreRenameSources(
 	ctx context.Context,
 	worktreePath string,
@@ -291,7 +295,7 @@ func (r *funnelRunner) reviewIgnoreRenameSources(
 		if len(fields) != 3 || !strings.HasPrefix(fields[0], "R") {
 			continue
 		}
-		if matcher.Match(fields[2]) && fileExistsInWorktree(worktreePath, fields[2]) {
+		if matcher.Match(fields[1]) || matcher.Match(fields[2]) {
 			sources = append(sources, fields[1])
 		}
 	}
