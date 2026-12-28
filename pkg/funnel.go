@@ -236,13 +236,66 @@ func (r *funnelRunner) changedFileInventory(
 	matcher := r.reviewIgnoreMatcher(ctx, worktreePath, resolvedBase)
 
 	inventory := make([]ChangedFile, 0, len(files))
+	seen := make(map[string]struct{}, len(files))
 	for _, f := range files {
 		if matcher.Match(f) && fileExistsInWorktree(worktreePath, f) {
 			continue
 		}
 		inventory = append(inventory, ChangedFile{Path: f, Additions: additions[f]})
+		seen[f] = struct{}{}
+	}
+
+	renamedSources, renameErr := r.reviewIgnoreRenameSources(
+		ctx,
+		worktreePath,
+		resolvedBase,
+		matcher,
+	)
+	if renameErr != nil {
+		return nil, "could not compute renamed files for base_ref " +
+			resolvedBase + ": " + renameErr.Error()
+	}
+	for _, old := range renamedSources {
+		if _, ok := seen[old]; ok {
+			continue
+		}
+		inventory = append(inventory, ChangedFile{Path: old, Additions: additions[old]})
 	}
 	return inventory, ""
+}
+
+// reviewIgnoreRenameSources returns the old paths of renames whose destination
+// the matcher excludes. A rename into an ignored path deletes the old path —
+// `git diff --name-only` lists only the destination — so the old path is added
+// back to the inventory and the deletion is still reviewed.
+func (r *funnelRunner) reviewIgnoreRenameSources(
+	ctx context.Context,
+	worktreePath string,
+	resolvedBase string,
+	matcher ReviewIgnoreMatcher,
+) ([]string, error) {
+	out, err := r.gitOutput(
+		ctx,
+		worktreePath,
+		"diff",
+		"--name-status",
+		"-M",
+		resolvedBase+"...HEAD",
+	)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "git diff --name-status base_ref=%s", resolvedBase)
+	}
+	var sources []string
+	for line := range strings.SplitSeq(out, "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 3 || !strings.HasPrefix(fields[0], "R") {
+			continue
+		}
+		if matcher.Match(fields[2]) && fileExistsInWorktree(worktreePath, fields[2]) {
+			sources = append(sources, fields[1])
+		}
+	}
+	return sources, nil
 }
 
 // reviewIgnoreMatcher reads the repo's `.reviewignore` at the resolved base and

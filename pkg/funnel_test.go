@@ -805,6 +805,30 @@ var _ = Describe("FunnelRunner changed-file inventory", func() {
 			Expect(ok).To(BeTrue(), "a deleted vendored path must stay in the inventory")
 		})
 
+		It("keeps the old path of a rename into a .reviewignore-matched path", func() {
+			work := newWorktree(
+				map[string]string{
+					".reviewignore": "vendor/\n",
+					"moved.go":      "package p\n",
+				},
+				func(work string, run func(args ...string)) {
+					Expect(os.MkdirAll(filepath.Join(work, "vendor"), 0750)).To(Succeed())
+					run("mv", "moved.go", "vendor/moved.go")
+				},
+			)
+
+			result, err := pkg.NewFunnelRunner(writeRunner()).Run(ctx, work, "main")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Ran).To(BeTrue())
+
+			_, oldOK := inventoryOf(result.ChangedFiles, "moved.go")
+			Expect(
+				oldOK,
+			).To(BeTrue(), "the old path of a rename into an ignored path must stay in the inventory")
+			_, newOK := inventoryOf(result.ChangedFiles, "vendor/moved.go")
+			Expect(newOK).To(BeFalse(), "the ignored destination must not be in the inventory")
+		})
+
 		It("never excludes .reviewignore itself", func() {
 			work := newWorktree(
 				map[string]string{

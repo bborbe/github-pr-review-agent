@@ -44,5 +44,19 @@ var _ = Describe("NewReviewIgnoreMatcher", func() {
 			true,
 			false,
 		),
+		Entry(
+			"CRLF line endings still match",
+			"vendor/\r\nCHANGELOG.md\r\n",
+			"vendor/x.go",
+			true,
+			false,
+		),
+		Entry(
+			"CRLF comment-only content excludes nothing",
+			"# comment\r\n",
+			"vendor/x.go",
+			false,
+			true,
+		),
 	)
 })

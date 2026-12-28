@@ -33,9 +33,14 @@ type ReviewIgnoreMatcher interface {
 // are skipped, empty content excludes nothing, a pattern excludes a path under
 // an excluded parent directory (matching git, where a parent exclusion cannot
 // be re-included), and `.reviewignore` itself is never matched so the file
-// cannot conceal edits to itself.
+// cannot conceal edits to itself. CRLF line endings are normalised so a
+// `.reviewignore` committed with Windows line endings still matches.
 func NewReviewIgnoreMatcher(content []byte) ReviewIgnoreMatcher {
-	lines := strings.Split(string(content), "\n")
+	rawLines := strings.Split(string(content), "\n")
+	lines := make([]string, 0, len(rawLines))
+	for _, line := range rawLines {
+		lines = append(lines, strings.TrimSuffix(line, "\r"))
+	}
 	patterns := 0
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
