@@ -33,7 +33,7 @@ After this work the agent can review a large diff in bounded chunks and post one
 - Do NOT split a single file across chunks.
 - Do NOT run chunks in parallel.
 - Do NOT add an opt-out or disable knob for chunking — invariant; if a future consumer demands one, that is a separate spec.
-- Do NOT re-implement `.reviewignore` in the agent — the watcher's exclusion logic stays watcher-side.
+- Do NOT re-implement `.reviewignore` in the agent — the watcher's exclusion logic stays watcher-side. ⚠️ **Reversed 2026-12-28:** the chunk inventory now excludes `.reviewignore`-matched paths the PR adds or modifies, while a path the PR deletes is never excluded — see `pkg/funnel.go` `changedFileInventory` and the `## Unreleased` changelog entry.
 
 ## Acceptance Criteria
 
@@ -87,7 +87,7 @@ After this work the agent can review a large diff in bounded chunks and post one
 - The merged `## Review` contains exactly one verdict block (the merged verdict); per-chunk verdict blocks are removed before the body is written.
 - The per-PR soft budget (default 25m, floor 60s) is unchanged and is never exceeded; the per-chunk share never extends past the outer deadline.
 - Chunk boundaries come from the changed-file inventory only: a file is never split across chunks, and a file plus its `_test.go` sibling always share a chunk.
-- Reviewable additions = added lines from the worktree diff (numstat) over the funnel's changed-file set against the funnel's resolved base; binary entries count 0. The agent does not re-implement the watcher's `.reviewignore` subtraction — a path excluded by the watcher but present in the worktree diff still counts, which only makes chunking engage earlier, never later.
+- Reviewable additions = added lines from the worktree diff (numstat) over the funnel's changed-file set against the funnel's resolved base; binary entries count 0. ⚠️ **Reversed 2026-12-28:** the agent now subtracts the base branch's `.reviewignore` from the chunk inventory — a path it matches that the PR adds or modifies is excluded, while a path the PR deletes stays in the inventory — see `pkg/funnel.go` `changedFileInventory` and the `## Unreleased` changelog entry.
 - The chunk log line is emitted with the exact format `review chunk <i>/<n> files=<F> additions=<A>` at glog `V(2)` (pod logs carry `V(2)` lines — verified live on a prod review pod 2026-09-11).
 - The three thresholds are read from the environment with the fixed names and defaults above; each must be ≥ 1; none disables chunking.
 - DoD rules apply: errors via `github.com/bborbe/errors` (no `fmt.Errorf`), no debug output, `context.Context` threaded through IO, doc comments on exported symbols, `make precommit` clean, no `exclude` / `replace` in `go.mod`.

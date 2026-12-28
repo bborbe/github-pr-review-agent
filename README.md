@@ -77,6 +77,11 @@ Env-driven (Kubernetes) — key variables:
 | `LOCK_ID` | Lock id this run holds (required when the lock check is enabled) |
 | `LOCK_CHECK_SECRET` | Vault-api gateway secret sent only in the `X-Gateway-Secret` header; never logged or passed to the model |
 
+The chunk inventory excludes paths matched by the repo's `.reviewignore`
+(gitignore syntax, read from the PR base branch) that the PR adds or modifies;
+a path the PR deletes stays in the inventory, so a deleted vendor tree is still
+reviewed.
+
 The task-file lock check is disabled when none of `LOCK_CHECK_URL`, `LOCK_ID`
 and `LOCK_CHECK_SECRET` is set. When any one is set all three are required and
 the check fails closed: the host verifies the lock right before every

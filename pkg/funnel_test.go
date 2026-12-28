@@ -700,4 +700,128 @@ var _ = Describe("FunnelRunner changed-file inventory", func() {
 		Expect(ok).To(BeTrue(), "bin.dat must be in the inventory")
 		Expect(bin.Additions).To(Equal(0))
 	})
+
+	Describe(".reviewignore exclusion", func() {
+		// gitRunFor returns a git command runner bound to work.
+		gitRunFor := func(work string) func(args ...string) {
+			return func(args ...string) {
+				// #nosec G204 -- test helper; git args are hardcoded literals in this file.
+				cmd := exec.CommandContext(ctx, "git", append([]string{"-C", work}, args...)...)
+				cmd.Env = append(os.Environ(),
+					"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+					"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
+				)
+				out, err := cmd.CombinedOutput()
+				Expect(err).NotTo(HaveOccurred(), string(out))
+			}
+		}
+		writeFile := func(work, path, content string) {
+			full := filepath.Join(work, path)
+			Expect(os.MkdirAll(filepath.Dir(full), 0750)).To(Succeed())
+			Expect(os.WriteFile(full, []byte(content), 0600)).To(Succeed())
+		}
+		// newWorktree creates a git repo with baseFiles on `main`, then applies
+		// change on a feature branch and commits it.
+		newWorktree := func(
+			baseFiles map[string]string,
+			change func(work string, run func(args ...string)),
+		) string {
+			work := filepath.Join(tmpDir, "work")
+			Expect(os.MkdirAll(work, 0750)).To(Succeed())
+			run := gitRunFor(work)
+			run("init", "-q")
+			run("checkout", "-q", "-b", "main")
+			for path, content := range baseFiles {
+				writeFile(work, path, content)
+			}
+			run("add", "-A")
+			run("commit", "-q", "-m", "base")
+			run("checkout", "-q", "-b", "feature")
+			change(work, run)
+			run("add", "-A")
+			run("commit", "-q", "-m", "change")
+			return work
+		}
+
+		It("excludes .reviewignore-matched paths the PR adds or modifies", func() {
+			work := newWorktree(
+				map[string]string{
+					"base.go":       "package p\n",
+					".reviewignore": "vendor/\n",
+				},
+				func(work string, run func(args ...string)) {
+					writeFile(work, "vendor/dep/dep.go", "package dep\n")
+					writeFile(work, "base.go", "package p\n\nfunc A() {}\n")
+				},
+			)
+
+			result, err := pkg.NewFunnelRunner(writeRunner()).Run(ctx, work, "main")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Ran).To(BeTrue())
+			Expect(result.InventoryDetail).To(BeEmpty())
+
+			_, vendorOK := inventoryOf(result.ChangedFiles, "vendor/dep/dep.go")
+			Expect(
+				vendorOK,
+			).To(BeFalse(), "a .reviewignore-matched path must not be in the inventory")
+			_, baseOK := inventoryOf(result.ChangedFiles, "base.go")
+			Expect(baseOK).To(BeTrue(), "a non-ignored path must be in the inventory")
+		})
+
+		It("reads .reviewignore from the base, not the PR head", func() {
+			work := newWorktree(
+				map[string]string{"base.go": "package p\n"},
+				func(work string, run func(args ...string)) {
+					writeFile(work, ".reviewignore", "vendor/\n")
+					writeFile(work, "vendor/dep/dep.go", "package dep\n")
+				},
+			)
+
+			result, err := pkg.NewFunnelRunner(writeRunner()).Run(ctx, work, "main")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Ran).To(BeTrue())
+
+			_, vendorOK := inventoryOf(result.ChangedFiles, "vendor/dep/dep.go")
+			Expect(vendorOK).To(BeTrue(), "a .reviewignore the PR itself adds must not exclude")
+		})
+
+		It("keeps a deleted .reviewignore-matched path in the inventory", func() {
+			work := newWorktree(
+				map[string]string{
+					".reviewignore": "vendor/\n",
+					"vendor/old.go": "package old\n",
+					"base.go":       "package p\n",
+				},
+				func(work string, run func(args ...string)) {
+					run("rm", "-q", "vendor/old.go")
+				},
+			)
+
+			result, err := pkg.NewFunnelRunner(writeRunner()).Run(ctx, work, "main")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Ran).To(BeTrue())
+
+			_, ok := inventoryOf(result.ChangedFiles, "vendor/old.go")
+			Expect(ok).To(BeTrue(), "a deleted vendored path must stay in the inventory")
+		})
+
+		It("never excludes .reviewignore itself", func() {
+			work := newWorktree(
+				map[string]string{
+					".reviewignore": "*\n",
+					"base.go":       "package p\n",
+				},
+				func(work string, run func(args ...string)) {
+					writeFile(work, ".reviewignore", "*\nvendor/\n")
+				},
+			)
+
+			result, err := pkg.NewFunnelRunner(writeRunner()).Run(ctx, work, "main")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Ran).To(BeTrue())
+
+			_, ok := inventoryOf(result.ChangedFiles, ".reviewignore")
+			Expect(ok).To(BeTrue(), ".reviewignore itself must stay in the inventory")
+		})
+	})
 })

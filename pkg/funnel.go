@@ -204,6 +204,11 @@ func emptyFindingsResult(inventory []ChangedFile, inventoryDetail string) Funnel
 // only defers chunking). A non-empty detail means the numstat call failed and
 // the caller must skip chunking (the funnel result itself stays Ran=true — the
 // review still runs, just unscoped).
+//
+// Paths matched by the repo's `.reviewignore` at the resolved base are left out
+// of the inventory — vendored and generated files cost no review time — except
+// a path the PR deletes: a deletion stays in the inventory so the review still
+// reports a deleted vendor tree.
 func (r *funnelRunner) changedFileInventory(
 	ctx context.Context,
 	worktreePath string,
@@ -228,11 +233,44 @@ func (r *funnelRunner) changedFileInventory(
 		additions[path] = count
 	}
 
+	matcher := r.reviewIgnoreMatcher(ctx, worktreePath, resolvedBase)
+
 	inventory := make([]ChangedFile, 0, len(files))
 	for _, f := range files {
+		if matcher.Match(f) && fileExistsInWorktree(worktreePath, f) {
+			continue
+		}
 		inventory = append(inventory, ChangedFile{Path: f, Additions: additions[f]})
 	}
 	return inventory, ""
+}
+
+// reviewIgnoreMatcher reads the repo's `.reviewignore` at the resolved base and
+// parses it. An absent or unreadable file yields a matcher that excludes
+// nothing, so a repo that never opted in is unaffected.
+func (r *funnelRunner) reviewIgnoreMatcher(
+	ctx context.Context,
+	worktreePath string,
+	resolvedBase string,
+) ReviewIgnoreMatcher {
+	content, err := r.gitOutput(
+		ctx,
+		worktreePath,
+		"show",
+		resolvedBase+":"+ReviewIgnoreFilename,
+	)
+	if err != nil {
+		return ParseReviewIgnore(nil)
+	}
+	return ParseReviewIgnore([]byte(content))
+}
+
+// fileExistsInWorktree reports whether path still exists under worktreePath. A
+// path the PR deleted is listed by `git diff --name-only` but is absent from
+// the worktree.
+func fileExistsInWorktree(worktreePath, path string) bool {
+	_, err := os.Stat(filepath.Join(worktreePath, path))
+	return err == nil
 }
 
 // neutralizeCodeFences replaces any run of three-or-more backticks with a
@@ -308,7 +346,7 @@ func (r *funnelRunner) changedFiles(
 func runnerFilesToScan(worktreePath string, files []string) ([]string, bool) {
 	existing := make([]string, 0, len(files))
 	for _, f := range files {
-		if _, err := os.Stat(filepath.Join(worktreePath, f)); err == nil {
+		if fileExistsInWorktree(worktreePath, f) {
 			existing = append(existing, f)
 		}
 	}
