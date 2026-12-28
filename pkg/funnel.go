@@ -260,9 +260,9 @@ func (r *funnelRunner) reviewIgnoreMatcher(
 		resolvedBase+":"+ReviewIgnoreFilename,
 	)
 	if err != nil {
-		return ParseReviewIgnore(nil)
+		return NewReviewIgnoreMatcher(nil)
 	}
-	return ParseReviewIgnore([]byte(content))
+	return NewReviewIgnoreMatcher([]byte(content))
 }
 
 // fileExistsInWorktree reports whether path still exists under worktreePath. A

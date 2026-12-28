@@ -10,11 +10,11 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("ParseReviewIgnore", func() {
+var _ = Describe("NewReviewIgnoreMatcher", func() {
 	DescribeTable(
 		"matching",
 		func(content string, path string, wantMatch bool, wantEmpty bool) {
-			matcher := pkg.ParseReviewIgnore([]byte(content))
+			matcher := pkg.NewReviewIgnoreMatcher([]byte(content))
 			Expect(matcher.Match(path)).To(Equal(wantMatch))
 			Expect(matcher.Empty()).To(Equal(wantEmpty))
 		},
@@ -39,8 +39,8 @@ var _ = Describe("ParseReviewIgnore", func() {
 		Entry("never matches .reviewignore itself", "*\n", ".reviewignore", false, false),
 		Entry(
 			"an excluded parent directory is not re-included",
-			"specs/\n!specs/README.md\n",
-			"specs/README.md",
+			"generated/\n!generated/README.md\n",
+			"generated/README.md",
 			true,
 			false,
 		),

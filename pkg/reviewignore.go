@@ -11,8 +11,10 @@ import (
 )
 
 // ReviewIgnoreFilename is the repo-root path of the ignore file. It is also the
-// one path no pattern may ever match — see ParseReviewIgnore.
+// one path no pattern may ever match — see NewReviewIgnoreMatcher.
 const ReviewIgnoreFilename = ".reviewignore"
+
+//counterfeiter:generate -o ../mocks/review-ignore-matcher.go --fake-name ReviewIgnoreMatcher . ReviewIgnoreMatcher
 
 // ReviewIgnoreMatcher reports whether a repo-relative path is excluded from
 // the review chunk inventory by the repo's `.reviewignore`.
@@ -26,13 +28,13 @@ type ReviewIgnoreMatcher interface {
 	Empty() bool
 }
 
-// ParseReviewIgnore builds a matcher from `.reviewignore` content with the
+// NewReviewIgnoreMatcher builds a matcher from `.reviewignore` content with the
 // same semantics as the watcher's size-gate exclusion: blank and comment lines
 // are skipped, empty content excludes nothing, a pattern excludes a path under
 // an excluded parent directory (matching git, where a parent exclusion cannot
 // be re-included), and `.reviewignore` itself is never matched so the file
 // cannot conceal edits to itself.
-func ParseReviewIgnore(content []byte) ReviewIgnoreMatcher {
+func NewReviewIgnoreMatcher(content []byte) ReviewIgnoreMatcher {
 	lines := strings.Split(string(content), "\n")
 	patterns := 0
 	for _, line := range lines {
