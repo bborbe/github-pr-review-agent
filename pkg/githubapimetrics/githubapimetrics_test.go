@@ -69,12 +69,12 @@ func callsValue(
 	})
 }
 
-func rateLimitedValue(registry *prometheus.Registry, bucket string) (float64, bool) {
+func rateLimitedValue(registry *prometheus.Registry, bucket, class string) (float64, bool) {
 	return counterValue(registry, "github_api_rate_limited_total", map[string]string{
 		"service":    githubapimetrics.ServiceName,
 		"credential": testCredential,
 		"bucket":     bucket,
-		"class":      "unclassified",
+		"class":      class,
 		"cluster":    testCluster,
 	})
 }
@@ -88,6 +88,7 @@ func mustRequest(rawURL string) *http.Request {
 type fakeRoundTripper struct {
 	status int
 	header http.Header
+	body   string
 	err    error
 	calls  int
 }
@@ -104,7 +105,7 @@ func (f *fakeRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
 	return &http.Response{
 		StatusCode: f.status,
 		Header:     header,
-		Body:       io.NopCloser(strings.NewReader("")),
+		Body:       io.NopCloser(strings.NewReader(f.body)),
 	}, nil
 }
 
@@ -192,9 +193,11 @@ var _ = Describe("Metrics", func() {
 				Expect(found).To(BeTrue(), "calls %s/%s", bucket, outcome)
 				Expect(value).To(Equal(float64(0)))
 			}
-			value, found := rateLimitedValue(registry, bucket)
-			Expect(found).To(BeTrue(), "rate_limited %s", bucket)
-			Expect(value).To(Equal(float64(0)))
+			for _, class := range []string{"primary", "secondary", "unclassified"} {
+				value, found := rateLimitedValue(registry, bucket, class)
+				Expect(found).To(BeTrue(), "rate_limited %s/%s", bucket, class)
+				Expect(value).To(Equal(float64(0)))
+			}
 		}
 	})
 
@@ -257,15 +260,21 @@ var _ = Describe("Metrics", func() {
 
 	DescribeTable(
 		"counts status outcomes and rate limiting",
-		func(status int, header http.Header, wantRateLimited float64) {
+		func(status int, header http.Header, wantClass string) {
 			base := &fakeRoundTripper{status: status, header: header}
 			transport := apiMetrics.CountingTransport(base)
 			resp, err := transport.RoundTrip(mustRequest("https://api.github.com/repos/o/r/pulls"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Body.Close()).To(Succeed())
 
-			rateLimited, _ := rateLimitedValue(registry, "core")
-			Expect(rateLimited).To(Equal(wantRateLimited))
+			for _, class := range []string{"primary", "secondary", "unclassified"} {
+				want := float64(0)
+				if class == wantClass {
+					want = 1
+				}
+				rateLimited, _ := rateLimitedValue(registry, "core", class)
+				Expect(rateLimited).To(Equal(want))
+			}
 			if status < 400 {
 				value, _ := callsValue(registry, "core", "success")
 				Expect(value).To(Equal(float64(1)))
@@ -274,16 +283,36 @@ var _ = Describe("Metrics", func() {
 				Expect(value).To(Equal(float64(1)))
 			}
 		},
-		Entry("200 is success", http.StatusOK, nil, float64(0)),
-		Entry("404 is an error but not rate limited", http.StatusNotFound, nil, float64(0)),
-		Entry("429 is rate limited", http.StatusTooManyRequests, nil, float64(1)),
+		Entry("200 is success", http.StatusOK, nil, ""),
+		Entry("404 is an error but not rate limited", http.StatusNotFound, nil, ""),
+		Entry("429 is rate limited", http.StatusTooManyRequests, nil, "unclassified"),
 		Entry("403 with exhausted quota is rate limited", http.StatusForbidden,
-			http.Header{"X-Ratelimit-Remaining": []string{"0"}}, float64(1)),
+			http.Header{"X-Ratelimit-Remaining": []string{"0"}}, "primary"),
 		Entry("403 with retry-after is rate limited", http.StatusForbidden,
-			http.Header{"Retry-After": []string{"60"}}, float64(1)),
+			http.Header{"Retry-After": []string{"60"}}, "secondary"),
 		Entry("403 with remaining quota is not rate limited", http.StatusForbidden,
-			http.Header{"X-Ratelimit-Remaining": []string{"4999"}}, float64(0)),
+			http.Header{"X-Ratelimit-Remaining": []string{"4999"}}, ""),
 	)
+
+	It("leaves the response body readable for the caller after classifying", func() {
+		const body = `{"message":"API rate limit exceeded"}`
+		base := &fakeRoundTripper{
+			status: http.StatusTooManyRequests,
+			header: http.Header{"X-Ratelimit-Remaining": []string{"0"}},
+			body:   body,
+		}
+		transport := apiMetrics.CountingTransport(base)
+		resp, err := transport.RoundTrip(mustRequest("https://api.github.com/repos/o/r/pulls"))
+		Expect(err).NotTo(HaveOccurred())
+
+		read, readErr := io.ReadAll(resp.Body)
+		Expect(readErr).NotTo(HaveOccurred())
+		Expect(string(read)).To(Equal(body))
+		Expect(resp.Body.Close()).To(Succeed())
+
+		rateLimited, _ := rateLimitedValue(registry, "core", "primary")
+		Expect(rateLimited).To(Equal(float64(1)))
+	})
 
 	It("counts a transport error as an error call and never as rate limited", func() {
 		base := &fakeRoundTripper{err: stderrors.New("connection refused")}
@@ -294,7 +323,7 @@ var _ = Describe("Metrics", func() {
 
 		value, _ := callsValue(registry, "search", "error")
 		Expect(value).To(Equal(float64(1)))
-		rateLimited, _ := rateLimitedValue(registry, "search")
+		rateLimited, _ := rateLimitedValue(registry, "search", "unclassified")
 		Expect(rateLimited).To(Equal(float64(0)))
 	})
 
