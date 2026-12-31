@@ -149,6 +149,12 @@ type Metrics interface {
 	IncCall(bucket, outcome string)
 	// IncRateLimited records one rate-limited response in bucket with class.
 	IncRateLimited(bucket, class string)
+	// AddCalls adds delta to the call counter for bucket/outcome. A run-once
+	// process uses it to carry the value a previous run already pushed, so the
+	// pushed series stays cumulative across runs.
+	AddCalls(bucket, outcome string, delta float64)
+	// AddRateLimited adds delta to the rate-limited counter for bucket/class.
+	AddRateLimited(bucket, class string, delta float64)
 	// CountingTransport wraps base so every GitHub round trip is counted once.
 	CountingTransport(base http.RoundTripper) http.RoundTripper
 }
@@ -218,6 +224,16 @@ func (m *metrics) IncCall(bucket, outcome string) {
 // IncRateLimited implements Metrics.
 func (m *metrics) IncRateLimited(bucket, class string) {
 	m.rateLimited.WithLabelValues(ServiceName, m.credential, bucket, class, m.cluster).Inc()
+}
+
+// AddCalls implements Metrics.
+func (m *metrics) AddCalls(bucket, outcome string, delta float64) {
+	m.calls.WithLabelValues(ServiceName, m.credential, bucket, outcome, m.cluster).Add(delta)
+}
+
+// AddRateLimited implements Metrics.
+func (m *metrics) AddRateLimited(bucket, class string, delta float64) {
+	m.rateLimited.WithLabelValues(ServiceName, m.credential, bucket, class, m.cluster).Add(delta)
 }
 
 // CountingTransport implements Metrics. Wrapping an already-wrapped transport
@@ -318,6 +334,10 @@ type noopMetrics struct{}
 func (noopMetrics) IncCall(string, string) {}
 
 func (noopMetrics) IncRateLimited(string, string) {}
+
+func (noopMetrics) AddCalls(string, string, float64) {}
+
+func (noopMetrics) AddRateLimited(string, string, float64) {}
 
 func (noopMetrics) CountingTransport(base http.RoundTripper) http.RoundTripper {
 	return base
